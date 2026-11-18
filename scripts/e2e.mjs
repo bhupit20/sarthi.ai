@@ -33,6 +33,10 @@ const check = (ok, label) => {
   if (!ok) failed = true;
 };
 
+// Window titles the call detector "sees" (test mode reads them from this file).
+const callTitles = join(mkdtempSync(join(tmpdir(), 'sarthi-calls-')), 'titles.txt');
+writeFileSync(callTitles, '');
+
 const app = await electron.launch({
   // The electron package exports the binary's path for this platform (Linux and Mac differ).
   executablePath: require('electron'),
@@ -43,6 +47,7 @@ const app = await electron.launch({
     SARTHI_USER_DATA: mkdtempSync(join(tmpdir(), 'sarthi-')),
     SARTHI_TEST_CALL_AUDIO: resolve('tests/fixtures/jfk-16k.wav'),
     SARTHI_TEST_MODELS: models,
+    SARTHI_TEST_CALL_TITLES: callTitles,
   },
 });
 
@@ -124,6 +129,9 @@ try {
 
   // Start a session: the recording plays as the client.
   await dash.getByRole('button', { name: 'Home' }).click();
+  writeFileSync(callTitles, 'Inbox - Gmail\nZoom Meeting\n');
+  await dash.getByText('Zoom call detected.').waitFor({ timeout: 10000 });
+  check(true, 'a Zoom call is noticed and offered on Home');
   await dash.getByLabel('Who is the call with?').selectOption('__new__');
   await dash.getByLabel('New client name').fill('Acme Co');
   await dash.getByRole('button', { name: 'Start listening' }).click();
@@ -185,8 +193,11 @@ try {
   }
   await shot('live-1280');
 
-  // End the session from the copilot.
-  await copilot.getByRole('button', { name: 'End meeting' }).click();
+  // The Zoom call ends: the copilot asks, and the session is ended from there.
+  writeFileSync(callTitles, 'Inbox - Gmail\n');
+  await copilot.getByText('Your Zoom call has ended.', { exact: false }).waitFor({ timeout: 10000 });
+  check(true, 'the end of the Zoom call is noticed during the session');
+  await copilot.locator('.quiet-prompt').getByRole('button', { name: 'End meeting' }).click();
   await dash.getByRole('heading', { name: 'Session saved' }).waitFor({ timeout: 30000 });
   check(await dash.getByText('First version by Friday').isVisible(), 'the summary is shown after the session');
   check(await dash.getByText('I can have it ready by Friday.').isVisible(), 'phrases to practise are shown');

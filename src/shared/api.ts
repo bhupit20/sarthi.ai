@@ -1,4 +1,5 @@
 import type { RefineKind } from '../core/meeting/prompts';
+import type { DetectedCall } from '../core/audio/calls';
 import type { Job, ProviderId, ReplyStyle, Settings } from '../core/shared/types';
 import type { WireError } from './wire';
 
@@ -61,6 +62,14 @@ export interface SarthiApi {
     test(provider: ProviderId, model: string, withImage?: boolean): Promise<WireError | null>;
     models(provider: ProviderId): Promise<{ models?: string[]; error?: WireError }>;
   };
+  calls: {
+    /** Switch call detection on or off (window titles and app names, read on this Mac). */
+    watch(enabled: boolean): void;
+    /** A call started (app and Meet code) or ended (null). */
+    onState(listener: (call: DetectedCall | null) => void): () => void;
+    /** A Mac notification; clicking it shows the dashboard. */
+    notify(title: string, body: string): void;
+  };
   mail: {
     /** Opens a new email in the Mac's mail app with this subject and body. It is not sent. */
     compose(subject: string, body: string): void;
@@ -109,6 +118,9 @@ export const CHANNELS = {
   docsExtract: 'docs:extract',
   screenCapture: 'screen:capture',
   mailCompose: 'mail:compose',
+  callsWatch: 'calls:watch',
+  callsState: 'calls:state',
+  callsNotify: 'calls:notify',
   copilotShow: 'copilot:show',
   copilotHide: 'copilot:hide',
   copilotToggle: 'copilot:toggle',

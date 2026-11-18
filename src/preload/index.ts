@@ -22,6 +22,11 @@ const api: SarthiApi = {
     test: (provider, model, withImage) => ipcRenderer.invoke(CHANNELS.aiTest, provider, model, withImage),
     models: (provider) => ipcRenderer.invoke(CHANNELS.aiModels, provider),
   },
+  calls: {
+    watch: (enabled) => ipcRenderer.send(CHANNELS.callsWatch, enabled),
+    onState: (listener) => listen(CHANNELS.callsState, listener),
+    notify: (title, body) => ipcRenderer.send(CHANNELS.callsNotify, title, body),
+  },
   mail: {
     compose: (subject, body) => ipcRenderer.send(CHANNELS.mailCompose, subject, body),
   },

@@ -40,6 +40,8 @@ export interface Settings {
   googleClientId: string;
   /** Also transcribe the owner's microphone (shown as Me). */
   listenToMic: boolean;
+  /** Notice when a Zoom, Meet, Teams or Webex call starts or ends, and offer to start or end the session. */
+  detectCalls: boolean;
 }
 
 export interface Profile {

@@ -104,7 +104,7 @@ export function LiveScreen({
         status={
           <ListeningStatus
             engine={live.engine}
-            quiet={{ quiet: live.quiet === true, onEnd: () => void controller.end(), onKeep: () => controller.keepListening() }}
+            quiet={{ quiet: live.quiet === true, callEnded: live.callEnded, onEnd: () => void controller.end(), onKeep: () => controller.keepListening() }}
           />
         }
         actions={{

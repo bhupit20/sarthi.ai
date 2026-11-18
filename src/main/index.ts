@@ -2,6 +2,7 @@ import {
   app,
   BrowserWindow,
   net,
+  Notification,
   protocol,
   desktopCapturer,
   globalShortcut,
@@ -21,6 +22,7 @@ import { CHANNELS, type CopilotAction, type Shortcut } from '../shared/api';
 import { toWire } from '../shared/wire';
 import { AiService, TEST_IMAGE, fakeProviders } from './ai';
 import { extractWordText } from './extract';
+import { CallWatcher } from './calls';
 import { KeyStore, type Cipher } from './secrets';
 
 const TEST = process.env.SARTHI_TEST === '1';
@@ -221,6 +223,29 @@ app.whenReady().then(() => {
   ipcMain.on(CHANNELS.aiWarm, (_e, job, settings) => ai.warm(job, settings));
   ipcMain.handle(CHANNELS.aiTest, (_e, provider: ProviderId, model: string, withImage?: boolean) => ai.test(provider, model, withImage === true));
   ipcMain.handle(CHANNELS.screenCapture, () => captureScreen());
+
+  // Call detection: reads window titles (with Screen Recording) and app names
+  // on this Mac, and tells the dashboard when a call starts or ends.
+  const calls = new CallWatcher({
+    windowTitles: async () => {
+      if (process.platform === 'darwin' && systemPreferences.getMediaAccessStatus('screen') !== 'granted') return [];
+      const windows = await desktopCapturer.getSources({ types: ['window'], thumbnailSize: { width: 0, height: 0 }, fetchWindowIcons: false });
+      return windows.map((w) => w.name);
+    },
+    onChange: (call) => dashboard?.webContents.send(CHANNELS.callsState, call),
+    testTitlesFile: TEST ? process.env.SARTHI_TEST_CALL_TITLES : undefined,
+    pollMs: TEST ? 1000 : undefined,
+  });
+  ipcMain.on(CHANNELS.callsWatch, (_e, enabled: unknown) => calls.setEnabled(enabled === true));
+  ipcMain.on(CHANNELS.callsNotify, (_e, title: unknown, body: unknown) => {
+    if (TEST || !Notification.isSupported()) return;
+    const note = new Notification({ title: String(title).slice(0, 120), body: String(body).slice(0, 300) });
+    note.on('click', () => {
+      dashboard?.show();
+      dashboard?.focus();
+    });
+    note.show();
+  });
   // Only a mailto: link built here, from text: the window cannot open other links this way.
   ipcMain.on(CHANNELS.mailCompose, (_e, subject: unknown, body: unknown) => {
     const text = (v: unknown, max: number) => String(v ?? '').slice(0, max);

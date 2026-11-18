@@ -20,6 +20,9 @@ export function micOnlyWarning(heard: { client: number; me: number }, callOn: bo
   return null;
 }
 
+/** After the call app's meeting ends, wait this long for the owner before ending the session. */
+export const CALL_ENDED_AUTO_END_MS = 2 * 60_000;
+
 /** What to do after this much silence on both the call and the microphone. */
 export function quietAction(silentMs: number): 'end' | 'ask' | null {
   if (silentMs >= AUTO_END_AFTER_MS) return 'end';

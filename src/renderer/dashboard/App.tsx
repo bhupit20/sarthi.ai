@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { CALL_APP_NAMES, type DetectedCall } from '../../core/audio/calls';
 import { buildQuickTypeUser } from '../../core/meeting/prompts';
 import { SessionController } from '../lib/controller';
 import { sarthi } from '../lib/bridge';
@@ -68,6 +69,25 @@ export function App({ services }: { services: Services }) {
       offShortcut();
     };
   }, [controller]);
+
+  // Call detection: a call starting offers a session; a call ending asks to end it.
+  const [call, setCall] = useState<DetectedCall | null>(null);
+  const isLiveRef = useRef(isLive);
+  isLiveRef.current = isLive;
+  useEffect(() => {
+    const api = sarthi();
+    let previous: DetectedCall | null = null;
+    const off = api.calls.onState((next) => {
+      setCall(next);
+      controller.callChanged(next, previous?.app);
+      if (next && !previous && !isLiveRef.current) {
+        api.calls.notify(`${CALL_APP_NAMES[next.app]} call started`, 'Open SARTHI and press Start listening to get replies.');
+      }
+      previous = next;
+    });
+    void services.deps.getSettings().then((s) => api.calls.watch(s.detectCalls));
+    return off;
+  }, [controller, services]);
 
   const listMeetings = useCallback(async () => (await services.deps.db.exportAll()).meetings, [services]);
   const listClients = useCallback(() => services.deps.db.listClients(), [services]);
@@ -140,6 +160,7 @@ export function App({ services }: { services: Services }) {
           {view === 'home' && (
             <main>
               <HomeView
+                call={isLive ? null : call}
                 services={services}
                 controller={controller}
                 live={live}

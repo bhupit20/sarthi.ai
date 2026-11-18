@@ -48,6 +48,7 @@ function Copilot() {
                 compact
                 quiet={{
                   quiet: live!.quiet === true,
+                  callEnded: live!.callEnded,
                   onEnd: () => api.copilot.act({ type: 'end' }),
                   onKeep: () => api.copilot.act({ type: 'keepListening' }),
                 }}

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { loadPrepared } from '../../core/meeting/prepared';
 import { errorMessage, summarise } from '../../core/meeting/session';
+import { CALL_APP_NAMES, type DetectedCall } from '../../core/audio/calls';
 import type { Client, Commitment, Meeting } from '../../core/shared/types';
 import { newId } from '../../core/storage/db';
 import { loadProfile } from '../../core/storage/settings';
@@ -30,11 +31,14 @@ interface Readiness {
 }
 
 export function HomeView({
+  call = null,
   services,
   controller,
   live,
   onNavigate,
 }: {
+  /** A call detected in Zoom, Meet, Teams or Webex while no session runs. */
+  call?: DetectedCall | null;
   services: Services;
   controller: SessionController;
   live: LiveSnapshot;
@@ -75,6 +79,15 @@ export function HomeView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // A Meet code seen before picks its client, if the owner has not chosen one.
+  const meetCode = call?.meetCode;
+  useEffect(() => {
+    if (!meetCode) return;
+    void db.findClientByMeetCode(meetCode).then((client) => {
+      if (client) setSelected((current) => current || client.id);
+    });
+  }, [meetCode, db]);
+
   const unfinished = meetings.find((m) => m.endedAt === null);
   const names = new Map(clients.map((c) => [c.id, c.name]));
   const now = Date.now();
@@ -95,6 +108,8 @@ export function HomeView({
         await db.saveClient(client);
         clientId = client.id;
       }
+      // Remember which client this Meet code belongs to, for next time.
+      if (meetCode) await db.linkMeetCode(clientId, meetCode);
       onNavigate('live');
       await controller.start(clientId);
     } catch (e) {
@@ -201,6 +216,17 @@ export function HomeView({
                 Resume session
               </button>
             )}
+          </span>
+        </Banner>
+      )}
+
+      {call && !isLive && (
+        <Banner kind="info">
+          <span>
+            <b>{CALL_APP_NAMES[call.app]} call detected.</b>{' '}
+            {selected && selected !== NEW_CLIENT
+              ? `Press Start listening for ${names.get(selected) ?? 'this client'}.`
+              : 'Choose who it is with, then press Start listening.'}
           </span>
         </Banner>
       )}

@@ -1,4 +1,5 @@
-import { quietAction } from '../../core/audio/watch';
+import { CALL_ENDED_AUTO_END_MS, quietAction } from '../../core/audio/watch';
+import { CALL_APP_NAMES, type DetectedCall } from '../../core/audio/calls';
 import type { RefineKind } from '../../core/meeting/prompts';
 import { MeetingSession, type SessionDeps, type SessionState } from '../../core/meeting/session';
 import type { Meeting, ReplyStyle } from '../../core/shared/types';
@@ -12,6 +13,8 @@ export interface LiveSnapshot {
   clientName: string;
   /** Nobody has spoken for a while: the call may have ended. */
   quiet?: boolean;
+  /** The call app's meeting ended during the session (its name, "Zoom"). */
+  callEnded?: string;
 }
 
 const IDLE_ENGINE = (model: TranscriberStatus): EngineStatus => ({ call: 'off', mic: 'off', model, queued: 0 });
@@ -30,6 +33,7 @@ export class SessionController {
   private listeners = new Set<(s: LiveSnapshot) => void>();
   private lastSpeechAt = 0;
   private quietTimer: ReturnType<typeof setInterval> | null = null;
+  private callEndedAt: number | null = null;
 
   constructor(private readonly deps: SessionDeps) {
     this.transcriber = new Transcriber((model) => {
@@ -113,9 +117,30 @@ export class SessionController {
     if (this.snapshot.quiet) this.set({ quiet: false });
   }
 
+  /**
+   * The call app reported a call starting (or still running) or ending. A
+   * call that ends during a session is asked about, then ends the session.
+   */
+  callChanged(call: DetectedCall | null, endedApp?: DetectedCall['app'], now = Date.now()): void {
+    if (call) {
+      if (this.callEndedAt !== null) {
+        this.callEndedAt = null;
+        this.set({ callEnded: undefined });
+      }
+      return;
+    }
+    if (this.snapshot.session?.phase !== 'live' || !endedApp) return;
+    this.callEndedAt = now;
+    this.set({ callEnded: CALL_APP_NAMES[endedApp] });
+  }
+
   /** Ask after a quiet spell; end and save the meeting after a long one. */
   checkQuiet(now = Date.now()): void {
     if (this.snapshot.session?.phase !== 'live') return;
+    if (this.callEndedAt !== null && now - this.callEndedAt >= CALL_ENDED_AUTO_END_MS) {
+      void this.end();
+      return;
+    }
     const action = quietAction(now - this.lastSpeechAt);
     if (action === 'end') void this.end();
     else if (action === 'ask' && !this.snapshot.quiet) this.set({ quiet: true });
@@ -123,6 +148,8 @@ export class SessionController {
 
   /** The owner says the call is still going. */
   keepListening(): void {
+    this.callEndedAt = null;
+    if (this.snapshot.callEnded) this.set({ callEnded: undefined });
     this.heardSpeech();
   }
 
@@ -165,7 +192,8 @@ export class SessionController {
   async end(): Promise<void> {
     if (!this.session || !this.isLive()) return;
     this.stopQuietWatch();
-    this.set({ quiet: false });
+    this.callEndedAt = null;
+    this.set({ quiet: false, callEnded: undefined });
     await this.engine?.flush();
     this.engine?.stop();
     this.engine = null;

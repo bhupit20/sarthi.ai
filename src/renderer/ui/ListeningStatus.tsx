@@ -24,6 +24,8 @@ const STREAM: Record<EngineStatus['call'], { state: ChipState; text: string }> =
 export interface QuietPrompt {
   /** Nobody has spoken for a while. */
   quiet: boolean;
+  /** The call app's meeting ended ("Zoom"); asked before the quiet question. */
+  callEnded?: string;
   onEnd(): void;
   onKeep(): void;
 }
@@ -48,7 +50,20 @@ export function ListeningStatus({ engine, compact = false, quiet }: { engine: En
         <Chip label="Mic" state={STREAM[engine.mic].state} text={STREAM[engine.mic].text} />
         {!compact && <Chip label="Speech model" state={modelState} text={modelText} />}
       </div>
-      {quiet?.quiet && (
+      {quiet?.callEnded ? (
+        <div className="banner banner-info quiet-prompt" role="status">
+          <span>Your {quiet.callEnded} call has ended. End and save the session? SARTHI does it on its own in 2 minutes.</span>
+          <span className="row">
+            <button className="btn btn-primary" onClick={quiet.onEnd}>
+              End meeting
+            </button>
+            <button className="btn" onClick={quiet.onKeep}>
+              Still on the call
+            </button>
+          </span>
+        </div>
+      ) : null}
+      {quiet?.quiet && !quiet.callEnded && (
         <Banner kind="info">
           <span>No one has spoken for 2 minutes. Has the call ended? SARTHI ends and saves the session after 10 quiet minutes.</span>
           <span className="row">

@@ -474,6 +474,23 @@ export function SettingsView({ services, controller }: { services: Services; con
             </span>
           </span>
         </label>
+        <label className="check">
+          <input
+            type="checkbox"
+            checked={settings.detectCalls}
+            onChange={(e) => {
+              update({ ...settings, detectCalls: e.target.checked });
+              sarthi().calls.watch(e.target.checked);
+            }}
+          />
+          <span>
+            <strong>Notice when a call starts or ends</strong>
+            <span className="field-help" style={{ display: 'block' }}>
+              In Zoom, Google Meet, Microsoft Teams and Webex. SARTHI reads window titles and app names on this Mac, offers to start
+              when a call begins and asks to end the session when it ends. It never starts listening on its own.
+            </span>
+          </span>
+        </label>
       </section>
 
       <section className="settings-section" id="settings-sharing" aria-labelledby="h-sharing">

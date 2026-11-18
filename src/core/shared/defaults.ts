@@ -33,6 +33,7 @@ export const DEFAULT_SETTINGS: Settings = {
   replyTo: 'questions',
   googleClientId: '',
   listenToMic: true,
+  detectCalls: true,
 };
 
 /** Size limits (characters) for each part of the prompt. */
