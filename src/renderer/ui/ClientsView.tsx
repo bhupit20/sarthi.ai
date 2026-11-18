@@ -8,6 +8,7 @@ import { PROFILE_FIELDS } from '../../core/memory/review';
 import { ReviewList } from './ReviewList';
 import { FollowUpEmail } from './FollowUpEmail';
 import { SummaryView } from './SummaryView';
+import { CoachingCard } from './CoachingCard';
 import { Banner, EmptyState, PageHead, onTabKeys, useConfirm, type Confirm } from './ui';
 
 const PAGE_SIZE = 20;
@@ -392,6 +393,12 @@ export function ClientsView({ deps, confirm: confirmProp, onStartMeeting }: Clie
                     meeting={m}
                     onSaved={(saved) => setMeetings((list) => list.map((x) => (x.id === saved.id ? saved : x)))}
                   />
+                </details>
+              )}
+              {m.transcript.length > 0 && (
+                <details>
+                  <summary>Coaching</summary>
+                  <CoachingCard transcript={m.transcript} framed={false} />
                 </details>
               )}
               {m.practice && m.practice.length > 0 && (

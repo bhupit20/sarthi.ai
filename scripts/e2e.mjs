@@ -202,6 +202,7 @@ try {
   check(await dash.getByText('First version by Friday').isVisible(), 'the summary is shown after the session');
   check(await dash.getByText('I can have it ready by Friday.').isVisible(), 'phrases to practise are shown');
   check(await dash.getByText('I will: Send the first version').isVisible(), 'promises from the call wait for review');
+  check(await dash.getByText(/SARTHI did not hear your own voice in this call/).isVisible(), 'coaching explains when your own voice was not heard');
   await shot('saved-1280');
   await dash.getByRole('button', { name: 'Confirm: Send the first version' }).click();
   await dash.getByRole('button', { name: 'Confirm: Send the first version' }).waitFor({ state: 'detached' });

@@ -3,6 +3,7 @@ import type { LiveSnapshot, SessionController } from '../lib/controller';
 import type { SessionDeps } from '../../core/meeting/session';
 import { FollowUpEmail } from '../ui/FollowUpEmail';
 import { SummaryView } from '../ui/SummaryView';
+import { CoachingCard } from '../ui/CoachingCard';
 import { ReviewList } from '../ui/ReviewList';
 import { formatDate } from '../ui/format';
 import { Icon } from '../ui/icons';
@@ -66,6 +67,7 @@ export function LiveScreen({
           <ReviewList db={deps.db} clientId={state.meeting.clientId} meetingId={state.meeting.id} now={deps.now} />
         )}
         {deps && state.meeting && state.meeting.transcript.length > 0 && <FollowUpEmail deps={deps} meeting={state.meeting} />}
+        {state.meeting && state.meeting.transcript.length > 0 && <CoachingCard transcript={state.meeting.transcript} />}
         {state.meeting?.practice && state.meeting.practice.length > 0 && (
           <section className="card">
             <h2 className="section-label">Phrases to practise</h2>
