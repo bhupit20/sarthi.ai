@@ -197,7 +197,17 @@ app.whenReady().then(() => {
   );
   ipcMain.on(CHANNELS.permOpen, (_e, kind: 'microphone' | 'screen') => {
     const pane = kind === 'microphone' ? 'Privacy_Microphone' : 'Privacy_ScreenCapture';
-    void shell.openExternal(`x-apple.systempreferences:com.apple.preference.security?${pane}`);
+    const open = () => void shell.openExternal(`x-apple.systempreferences:com.apple.preference.security?${pane}`);
+    // macOS lists an app under Screen & System Audio Recording only after it has
+    // asked to capture once, so ask first (this shows the macOS prompt), then open the page.
+    if (kind === 'screen' && process.platform === 'darwin' && systemPreferences.getMediaAccessStatus('screen') !== 'granted') {
+      desktopCapturer
+        .getSources({ types: ['screen'], thumbnailSize: { width: 0, height: 0 } })
+        .catch(() => [])
+        .finally(open);
+      return;
+    }
+    open();
   });
 
   dashboard = createDashboard();
