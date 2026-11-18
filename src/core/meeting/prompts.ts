@@ -193,14 +193,20 @@ My answer:
 ${rough}`;
 }
 
+/** The after-meeting notes, in this order. "Summary" is prose; the others are lists. */
+export const SUMMARY_HEADINGS = ['Summary', 'Requirements', 'Decided', 'Budget and timeline', 'I promised', 'Client promised', 'Open questions'];
+
 export function buildSummaryPrompt(m: Memory, transcript: TranscriptLine[]): { system: string; user: string } {
   const system = `I just finished a video call with my client. Write the notes I will read before our next call. They are also used to prepare replies in future calls, so facts matter more than style.
 
-Use exactly these four headings, each followed by a short list in plain English:
-Decided
-Open questions
-I promised
-Client promised
+Use exactly these seven headings, in this order:
+${SUMMARY_HEADINGS.join('\n')}
+Under "Summary", write two or three plain sentences: what the call was about and where things stand. Under every other heading, write a short list in plain English, one point per line starting with "- ".
+- Requirements: what the client needs or asked for (features, content, quality, constraints).
+- Decided: what we agreed on in this call.
+- Budget and timeline: every amount, price, date and deadline that was said, and who said it.
+- I promised / Client promised: what each side will do, with when, if it was said.
+- Open questions: questions still without an answer, and things one of us has to check.
 
 Rules:
 - Include only what was actually said in the call. Keep every price, date and number exactly as spoken.
@@ -216,6 +222,46 @@ Last, write a line with exactly ${PHRASES_MARKER} and then five short English se
 ${memorySections(m)}`;
   const user = `The full conversation:\n${conversation(transcript, Number.MAX_SAFE_INTEGER)}`;
   return { system, user };
+}
+
+/**
+ * A follow-up email after the call, written from the notes and the promises
+ * the owner confirmed. It may not add anything that was not agreed.
+ */
+export function buildFollowUpPrompt(m: Memory, meeting: Meeting, myName: string): { system: string; user: string } {
+  const contact = m.client.profile?.contact?.trim();
+  const system = `Write a short follow-up email from me to my client after our video call. I am a freelancer working with clients in the US.
+
+Rules:
+- Use only the meeting notes, the agreed promises and the conversation below. Never add a price, a date, a feature or a promise that is not there.
+- Thank them briefly, recap what we decided, then list the next steps for each side with dates if they were given, then any open questions.
+- Friendly, clear, professional US business English. Short sentences, short paragraphs, simple words. Bullet points for next steps are fine.
+- At most 200 words in the body.
+- Greeting: ${contact ? `use the first name from "${contact}"` : 'use "Hi" and the client\'s first name if the conversation shows it, otherwise just "Hi,"'}.
+- Sign off with "Best," and ${myName.trim() ? `"${myName.trim()}"` : '"[Your name]"'}.
+
+Write the first line as "Subject: " and a short subject, then an empty line, then the email body. Nothing else.`;
+  const notes = meeting.summary?.trim() || '(no notes; use the conversation)';
+  const promises = commitmentLines(m.review ?? []);
+  const user = `Client: ${m.client.name}
+
+Meeting notes:
+${notes}
+
+Agreed promises still open:
+${promises || '(none recorded)'}
+
+The conversation:
+${conversation(meeting.transcript, LIMITS.liveTranscriptChars)}`;
+  return { system, user };
+}
+
+/** Split the model's email into subject and body. */
+export function splitEmail(text: string): { subject: string; body: string } {
+  const trimmed = text.trim();
+  const match = /^[*_]*subject[*_]*:[*_]*\s*(.*)$/im.exec(trimmed);
+  if (!match || trimmed.slice(0, match.index).trim()) return { subject: '', body: trimmed };
+  return { subject: match[1]!.replace(/[*_]+$/, '').trim(), body: trimmed.slice(match.index + match[0].length).trim() };
 }
 
 export const PHRASES_MARKER = '=== PHRASES ===';

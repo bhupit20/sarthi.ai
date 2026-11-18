@@ -10,7 +10,7 @@ import { LIMITS } from '../shared/defaults';
 import { analyseIntent, intentGuidance, intentLabels } from './intent';
 import { matchPrepared, type PreparedAnswer } from './prepared';
 import {
-  buildQuickTypeUser, buildScreenUser, buildSuggestUser, buildSummaryPrompt, buildSystem, parseSuggestions, splitScreenAnswer, splitSummary,
+  buildFollowUpPrompt, buildQuickTypeUser, buildScreenUser, splitEmail, buildSuggestUser, buildSummaryPrompt, buildSystem, parseSuggestions, splitScreenAnswer, splitSummary,
   type Memory, type RefineKind,
 } from './prompts';
 import { latestClientTurn } from './turns';
@@ -60,7 +60,7 @@ export interface SessionDeps {
   now(): number;
 }
 
-const MAX_TOKENS = { suggest: 1024, quickType: 1024, summary: 4096, screen: 700 };
+const MAX_TOKENS = { suggest: 1024, quickType: 1024, summary: 4096, screen: 700, followUp: 1200 };
 
 export function errorMessage(error: unknown): string {
   if (isAbort(error)) return '';
@@ -84,6 +84,33 @@ async function loadMemory(deps: SessionDeps, meeting: Meeting): Promise<Memory> 
   ]);
   if (!client) throw new Error('This client no longer exists.');
   return { profile, client, prepared, review, pastMeetings: meetings.filter((m) => m.id !== meeting.id && m.endedAt !== null) };
+}
+
+/**
+ * Draft the follow-up email for a saved meeting and keep it with the meeting.
+ * `onText` receives the draft as it is written. Nothing is ever sent.
+ */
+export async function draftFollowUp(
+  deps: SessionDeps,
+  meeting: Meeting,
+  onText: (draft: { subject: string; body: string }) => void = () => {},
+  signal?: AbortSignal,
+): Promise<Meeting> {
+  const [memory, settings] = await Promise.all([loadMemory(deps, meeting), deps.getSettings()]);
+  const { system, user } = buildFollowUpPrompt(memory, meeting, settings.myMeetName);
+  let text = '';
+  await deps.run('summary', { system, user, maxTokens: MAX_TOKENS.followUp, signal }, settings, {
+    onDelta: (t) => {
+      text += t;
+      onText(splitEmail(text));
+    },
+    onProvider: () => {},
+  });
+  const followUp = splitEmail(text);
+  if (!followUp.body) throw new Error('The email came back empty. Try again.');
+  const saved: Meeting = { ...meeting, followUp };
+  await deps.db.saveMeeting(saved);
+  return saved;
 }
 
 /** Write (or rewrite) the summary of a saved meeting. Throws if the AI call fails. */

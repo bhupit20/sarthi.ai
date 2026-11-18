@@ -137,6 +137,8 @@ export interface Meeting {
   summary: string | null;
   /** Short English sentences from this meeting worth practising. */
   practice?: string[];
+  /** The follow-up email draft, as written or edited by the owner. Never sent by SARTHI. */
+  followUp?: { subject: string; body: string };
 }
 
 export interface CaptionEvent {

@@ -1,6 +1,8 @@
 import { sarthi } from '../lib/bridge';
 import type { LiveSnapshot, SessionController } from '../lib/controller';
-import type { Db } from '../../core/storage/db';
+import type { SessionDeps } from '../../core/meeting/session';
+import { FollowUpEmail } from '../ui/FollowUpEmail';
+import { SummaryView } from '../ui/SummaryView';
 import { ReviewList } from '../ui/ReviewList';
 import { formatDate } from '../ui/format';
 import { Icon } from '../ui/icons';
@@ -13,15 +15,13 @@ export function LiveScreen({
   controller,
   live,
   onNavigate,
-  db,
-  now,
+  deps,
 }: {
   controller: SessionController;
   live: LiveSnapshot;
   onNavigate(view: View): void;
-  /** For reviewing what SARTHI noted once the session is saved. */
-  db?: Db;
-  now?(): number;
+  /** For reviewing what SARTHI noted, and the follow-up email, once the session is saved. */
+  deps?: SessionDeps;
 }) {
   const state = live.session;
 
@@ -57,14 +57,15 @@ export function LiveScreen({
         <section className="card">
           <h2 className="section-label">Summary</h2>
           {state.meeting?.summary ? (
-            <pre className="summary">{state.meeting.summary}</pre>
+            <SummaryView text={state.meeting.summary} />
           ) : (
             !state.error && <p className="muted">Nothing was said, so there is no summary.</p>
           )}
         </section>
-        {db && now && state.meeting?.summary && (
-          <ReviewList db={db} clientId={state.meeting.clientId} meetingId={state.meeting.id} now={now} />
+        {deps && state.meeting?.summary && (
+          <ReviewList db={deps.db} clientId={state.meeting.clientId} meetingId={state.meeting.id} now={deps.now} />
         )}
+        {deps && state.meeting && state.meeting.transcript.length > 0 && <FollowUpEmail deps={deps} meeting={state.meeting} />}
         {state.meeting?.practice && state.meeting.practice.length > 0 && (
           <section className="card">
             <h2 className="section-label">Phrases to practise</h2>

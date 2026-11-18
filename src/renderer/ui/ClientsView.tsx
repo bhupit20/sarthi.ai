@@ -6,6 +6,8 @@ import { Icon } from './icons';
 import { formatDate } from './format';
 import { PROFILE_FIELDS } from '../../core/memory/review';
 import { ReviewList } from './ReviewList';
+import { FollowUpEmail } from './FollowUpEmail';
+import { SummaryView } from './SummaryView';
 import { Banner, EmptyState, PageHead, onTabKeys, useConfirm, type Confirm } from './ui';
 
 const PAGE_SIZE = 20;
@@ -363,7 +365,7 @@ export function ClientsView({ deps, confirm: confirmProp, onStartMeeting }: Clie
                 {m.endedAt === null && <span className="section-meta">Not finished</span>}
               </div>
               {m.summary ? (
-                <pre className="summary">{m.summary}</pre>
+                <SummaryView text={m.summary} />
               ) : m.transcript.length > 0 ? (
                 <button
                   className="btn"
@@ -381,6 +383,16 @@ export function ClientsView({ deps, confirm: confirmProp, onStartMeeting }: Clie
                 </button>
               ) : (
                 <p className="muted">Nothing was said.</p>
+              )}
+              {m.summary && (
+                <details open={Boolean(m.followUp)}>
+                  <summary>Follow-up email{m.followUp ? '' : ' (not written yet)'}</summary>
+                  <FollowUpEmail
+                    deps={deps}
+                    meeting={m}
+                    onSaved={(saved) => setMeetings((list) => list.map((x) => (x.id === saved.id ? saved : x)))}
+                  />
+                </details>
               )}
               {m.practice && m.practice.length > 0 && (
                 <details>

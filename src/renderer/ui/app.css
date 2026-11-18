@@ -585,3 +585,31 @@ button.tile:hover {
   padding-top: var(--space-3);
   border-top: 1px solid var(--border);
 }
+
+/* After-meeting notes and the follow-up email */
+.summary-view h3 {
+  margin: var(--space-3) 0 var(--space-1);
+  font-size: var(--text-md);
+  font-weight: 600;
+}
+.summary-view h3:first-child {
+  margin-top: 0;
+}
+.summary-view p {
+  margin: 0 0 var(--space-2);
+}
+.summary-view ul {
+  margin: 0;
+  padding-left: var(--space-4);
+}
+.summary-view li + li {
+  margin-top: var(--space-1);
+}
+.email-body {
+  min-height: 220px;
+  line-height: 1.5;
+}
+details > .follow-up {
+  margin-top: var(--space-2);
+  box-shadow: none;
+}

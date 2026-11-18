@@ -1,13 +1,14 @@
 import { useEffect, useState } from 'react';
 import { loadPrepared } from '../../core/meeting/prepared';
 import { errorMessage, summarise } from '../../core/meeting/session';
-import type { Client, Meeting } from '../../core/shared/types';
+import type { Client, Commitment, Meeting } from '../../core/shared/types';
 import { newId } from '../../core/storage/db';
 import { loadProfile } from '../../core/storage/settings';
 import type { PermissionStatus } from '../../shared/api';
 import { sarthi } from '../lib/bridge';
 import type { LiveSnapshot, SessionController } from '../lib/controller';
 import { formatDate } from '../ui/format';
+import { summaryHeadline } from '../ui/SummaryView';
 import { Icon, type IconName } from '../ui/icons';
 import { Banner, EmptyState, PageHead } from '../ui/ui';
 import type { View } from './App';
@@ -42,6 +43,7 @@ export function HomeView({
   const { db } = services.deps;
   const [clients, setClients] = useState<Client[]>([]);
   const [meetings, setMeetings] = useState<Meeting[]>([]);
+  const [promises, setPromises] = useState<Commitment[]>([]);
   const [ready, setReady] = useState<Readiness | null>(null);
   const [selected, setSelected] = useState('');
   const [newName, setNewName] = useState('');
@@ -60,6 +62,11 @@ export function HomeView({
     ]);
     setClients(all);
     setMeetings(data.meetings.sort((a, b) => b.startedAt - a.startedAt));
+    setPromises(
+      data.review
+        .filter((i): i is Commitment => i.kind === 'commitment' && i.status === 'confirmed')
+        .sort((a, b) => Number(b.owner === 'me') - Number(a.owner === 'me') || a.createdAt - b.createdAt),
+    );
     setReady({ hasKey: Object.values(keys).some(Boolean), permissions, hasProfile: profile.text.trim().length > 0, answers: answers.length });
   };
 
@@ -310,6 +317,48 @@ export function HomeView({
         ))}
       </div>
 
+      {promises.length > 0 && (
+        <section aria-labelledby="promises-title">
+          <div className="section-head">
+            <h2 className="card-title" id="promises-title">
+              Open promises ({promises.length})
+            </h2>
+            <span className="section-meta">Agreed in meetings, not done yet</span>
+          </div>
+          <div className="frame">
+            <ul className="frame-list" aria-label="Open promises">
+              {promises.slice(0, 8).map((c) => (
+                <li key={c.id}>
+                  <div className="list-row list-row-static">
+                    <input
+                      type="checkbox"
+                      className="review-check"
+                      aria-label={`Mark done: ${c.text}`}
+                      checked={false}
+                      onChange={() => void db.saveReviewItem({ ...c, status: 'done' }).then(refresh)}
+                    />
+                    <span className="list-row-main">
+                      <span className="list-row-title">
+                        {c.owner === 'me' ? 'I will' : 'Client will'}: {c.text}
+                      </span>
+                      <span className="list-row-meta">
+                        {names.get(c.clientId) ?? 'Client'}
+                        {c.due ? ` · by ${c.due}` : ''}
+                      </span>
+                    </span>
+                  </div>
+                </li>
+              ))}
+            </ul>
+            {promises.length > 8 && (
+              <div className="frame-foot">
+                <span>8 of {promises.length}. See each client’s Commitments tab for the rest.</span>
+              </div>
+            )}
+          </div>
+        </section>
+      )}
+
       <section aria-labelledby="recent-title">
         <div className="section-head">
           <h2 className="card-title" id="recent-title">
@@ -333,7 +382,7 @@ export function HomeView({
                       <span className="list-row-title">{names.get(m.clientId) ?? 'Client'}</span>
                       <span className="list-row-meta">
                         {formatDate(m.startedAt)} · {m.transcript.length} lines
-                        {m.summary ? ` · ${m.summary.split('\n').find((l) => l.startsWith('-'))?.slice(2) ?? ''}` : ''}
+                        {m.summary && summaryHeadline(m.summary) ? ` · ${summaryHeadline(m.summary)}` : ''}
                       </span>
                     </span>
                   </div>

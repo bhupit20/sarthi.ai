@@ -2,7 +2,7 @@ import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NoApiKeyError, ProviderError } from '../../../src/core/ai/providers';
 import type { JobRequest, RunCallbacks } from '../../../src/core/ai/run';
-import { MeetingSession, errorMessage, type SessionDeps } from '../../../src/core/meeting/session';
+import { MeetingSession, draftFollowUp, errorMessage, type SessionDeps } from '../../../src/core/meeting/session';
 import { DEFAULT_SETTINGS } from '../../../src/core/shared/defaults';
 import type { PreparedAnswer } from '../../../src/core/meeting/prepared';
 import type { Client, Job, Settings } from '../../../src/core/shared/types';
@@ -279,6 +279,27 @@ describe('MeetingSession', () => {
     expect(JSON.stringify(session.getState())).not.toContain('QUJD');
     session.dismissScreen();
     expect(session.getState().screen).toBeNull();
+  });
+
+  it('drafts a follow-up email on request, streams it and keeps it with the meeting', async () => {
+    await say('b1', 'Sarah', 'Please send the mockup by Friday.');
+    const ending = session.end();
+    await settle();
+    calls.find((c) => c.job === 'summary')!.cb.onDelta('Summary\nWe agreed on a mockup.');
+    calls.find((c) => c.job === 'summary')!.resolve();
+    const meeting = await ending;
+    const drafts: string[] = [];
+    const drafting = draftFollowUp(session['deps'] as SessionDeps, meeting, (d) => drafts.push(d.subject));
+    await settle();
+    const call = calls.filter((c) => c.job === 'summary')[1]!;
+    expect(call.req.system).toContain('follow-up email');
+    expect(call.req.user).toContain('We agreed on a mockup.');
+    call.cb.onDelta('Subject: Mockup by Friday\n\nHi Sarah,\nThanks for today.');
+    call.resolve();
+    const saved = await drafting;
+    expect(drafts.at(-1)).toBe('Mockup by Friday');
+    expect(saved.followUp).toEqual({ subject: 'Mockup by Friday', body: 'Hi Sarah,\nThanks for today.' });
+    expect((await db.listMeetings(client.id))[0]!.followUp).toEqual(saved.followUp);
   });
 
   it('still finishes and keeps the transcript when the summary fails', async () => {

@@ -19,8 +19,8 @@ typecheck, build and the end-to-end test pass.
 | 3 | Knowledge base (RAG) | Done |
 | 4 | Client & project memory, commitment tracker | Done |
 | 5 | Ask about my screen | Done (NVIDIA picture model not yet tried with the owner's key) |
-| 6 | Meeting intelligence, follow-up email | Next |
-| 7 | Advanced features | Later |
+| 6 | Meeting intelligence, follow-up email | Done |
+| 7 | Advanced features | Next |
 
 ## Priority 1: conversation intelligence (done)
 
@@ -313,6 +313,40 @@ Known limits:
 - One screen at a time: the display the mouse is on.
 - Small text on a large or very high resolution screen may be hard for the
   model to read after the picture is reduced to 1920 px wide.
+
+## Priority 6: meeting intelligence, follow-up email (done)
+
+- **Richer notes**, from the same single summary request (no extra cost):
+  Summary (2–3 sentences), Requirements, Decided, Budget and timeline, I
+  promised, Client promised, Open questions. `SUMMARY_HEADINGS` in
+  `prompts.ts`. Shown with headings and lists (`SummaryView.tsx`) after the
+  call and on each meeting; older notes (four headings) still display.
+- **Follow-up email** (`FollowUpEmail.tsx`, `draftFollowUp` in
+  `session.ts`): written only when the owner presses "Write follow-up email",
+  with the summary model, from the notes, the **confirmed** open promises and
+  the conversation; may not add prices, dates, features or promises. Greets the
+  main contact from the project facts and signs with "My name in Meet" (or
+  "[Your name]"). Subject and body are editable and kept with the meeting
+  (`Meeting.followUp`); Copy email; Open in Mail (the main process builds a
+  `mailto:` link itself, so the window cannot open other links). SARTHI never
+  sends anything.
+- **Home**: "Open promises" across all clients (yours first), with a Done
+  tick box; recent sessions show the first sentence of the summary.
+
+Files: new `src/renderer/ui/SummaryView.tsx`, `src/renderer/ui/FollowUpEmail.tsx`,
+`tests/renderer/followup.test.tsx`; changed `types.ts`, `prompts.ts`,
+`session.ts`, `api.ts`, preload, `main/index.ts`, `main/ai.ts` (stand-in
+AI), `LiveScreen.tsx`, `ClientsView.tsx`, `HomeView.tsx`, `App.tsx`,
+`app.css`, `scripts/e2e.mjs`, `prompts.test.ts`, `session.test.ts`.
+
+Tests run: `npm test` 27 files / 267 tests passed; `npm run typecheck`
+clean; `npm run e2e` 40/40 (new: write and edit the email, the edit is kept
+with the meeting, open promises on Home, one-line summary in recent sessions).
+
+Known limits:
+
+- The email has no recipient: client email addresses are not stored yet.
+- Promises have no calendar dates, so no reminders.
 
 ## Plan for the next priorities
 

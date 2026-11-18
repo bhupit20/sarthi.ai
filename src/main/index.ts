@@ -221,6 +221,12 @@ app.whenReady().then(() => {
   ipcMain.on(CHANNELS.aiWarm, (_e, job, settings) => ai.warm(job, settings));
   ipcMain.handle(CHANNELS.aiTest, (_e, provider: ProviderId, model: string, withImage?: boolean) => ai.test(provider, model, withImage === true));
   ipcMain.handle(CHANNELS.screenCapture, () => captureScreen());
+  // Only a mailto: link built here, from text: the window cannot open other links this way.
+  ipcMain.on(CHANNELS.mailCompose, (_e, subject: unknown, body: unknown) => {
+    const text = (v: unknown, max: number) => String(v ?? '').slice(0, max);
+    const url = `mailto:?subject=${encodeURIComponent(text(subject, 300))}&body=${encodeURIComponent(text(body, 8000))}`;
+    if (!TEST) void shell.openExternal(url);
+  });
   ipcMain.handle(CHANNELS.aiModels, (_e, provider: ProviderId) => ai.models(provider));
   ipcMain.handle(CHANNELS.docsExtract, async (_e, name: string, data: ArrayBuffer) => {
     try {

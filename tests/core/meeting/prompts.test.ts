@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  buildQuickTypeUser, buildScreenUser, buildSuggestUser, splitScreenAnswer, buildSummaryPrompt, buildSystem, parseSuggestions, splitSummary, trimEnd, trimStart, type Memory,
+  buildFollowUpPrompt, buildQuickTypeUser, buildScreenUser, splitEmail, buildSuggestUser, splitScreenAnswer, buildSummaryPrompt, buildSystem, parseSuggestions, splitSummary, trimEnd, trimStart, type Memory,
 } from '../../../src/core/meeting/prompts';
 import { LIMITS } from '../../../src/core/shared/defaults';
 import type { Meeting, TranscriptLine } from '../../../src/core/shared/types';
@@ -183,9 +183,9 @@ describe('user prompts', () => {
     expect(user).not.toMatch(/one or two/);
   });
 
-  it('summary prompt asks for the four headings and includes the whole conversation', () => {
+  it('summary prompt asks for the seven headings and includes the whole conversation', () => {
     const { system, user } = buildSummaryPrompt(memory(), [line('Sarah', 'We need it Friday.'), line('You', 'I will send it Thursday.', true)]);
-    for (const h of ['Decided', 'Open questions', 'I promised', 'Client promised']) expect(system).toContain(h);
+    expect(system).toContain('Summary\nRequirements\nDecided\nBudget and timeline\nI promised\nClient promised\nOpen questions');
     expect(system).toContain('=== PHRASES ===');
     expect(system).toContain('Acme Co');
     expect(user).toContain('Sarah: We need it Friday.');
@@ -223,5 +223,38 @@ describe('screen questions', () => {
     });
     expect(splitScreenAnswer('**SAY:** Hello')).toEqual({ answer: '', say: 'Hello' });
     expect(splitScreenAnswer('Just a chart of sales.')).toEqual({ answer: 'Just a chart of sales.', say: '' });
+  });
+});
+
+describe('follow-up email', () => {
+  const meeting = {
+    id: 'm', clientId: 'c', meetCode: '', startedAt: 1, endedAt: 2, summary: 'Decided\n- Launch on March 1',
+    transcript: [line('Sarah', 'Please send the mockup.')],
+  };
+
+  it('writes from the notes and confirmed promises only, greeting the contact and signing with my name', () => {
+    const m = memory({
+      client: { id: 'c', name: 'Acme Co', notes: '', importedNotes: '', meetCodes: [], createdAt: 1, profile: { contact: 'Sarah Lee, marketing' } },
+      review: [
+        { id: '1', clientId: 'c', meetingId: 'm', createdAt: 1, kind: 'commitment', owner: 'me', text: 'Send the mockup', due: 'Friday', status: 'confirmed' },
+        { id: '2', clientId: 'c', meetingId: 'm', createdAt: 2, kind: 'commitment', owner: 'me', text: 'Give a discount', due: '', status: 'proposed' },
+      ],
+    });
+    const { system, user } = buildFollowUpPrompt(m, meeting, 'Bhupinder');
+    expect(system).toContain('Never add a price, a date, a feature or a promise that is not there.');
+    expect(system).toContain('use the first name from "Sarah Lee, marketing"');
+    expect(system).toContain('"Bhupinder"');
+    expect(user).toContain('Decided\n- Launch on March 1');
+    expect(user).toContain('- I will: Send the mockup (by Friday)');
+    expect(user).not.toContain('discount');
+    expect(user).toContain('Sarah: Please send the mockup.');
+    expect(buildFollowUpPrompt(memory(), meeting, '').system).toContain('"[Your name]"');
+  });
+
+  it('splits the subject from the body', () => {
+    expect(splitEmail('Subject: Next steps\n\nHi Sarah,\nThanks.')).toEqual({ subject: 'Next steps', body: 'Hi Sarah,\nThanks.' });
+    expect(splitEmail('**Subject:** Recap\nBody')).toEqual({ subject: 'Recap', body: 'Body' });
+    expect(splitEmail('Hi Sarah, no subject here.')).toEqual({ subject: '', body: 'Hi Sarah, no subject here.' });
+    expect(splitEmail('Subj')).toEqual({ subject: '', body: 'Subj' });
   });
 });

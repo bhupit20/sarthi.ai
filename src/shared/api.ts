@@ -61,6 +61,10 @@ export interface SarthiApi {
     test(provider: ProviderId, model: string, withImage?: boolean): Promise<WireError | null>;
     models(provider: ProviderId): Promise<{ models?: string[]; error?: WireError }>;
   };
+  mail: {
+    /** Opens a new email in the Mac's mail app with this subject and body. It is not sent. */
+    compose(subject: string, body: string): void;
+  };
   screen: {
     /**
      * One screenshot of the display the mouse is on, taken only when the
@@ -104,6 +108,7 @@ export const CHANNELS = {
   aiModels: 'ai:models',
   docsExtract: 'docs:extract',
   screenCapture: 'screen:capture',
+  mailCompose: 'mail:compose',
   copilotShow: 'copilot:show',
   copilotHide: 'copilot:hide',
   copilotToggle: 'copilot:toggle',

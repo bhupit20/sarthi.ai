@@ -195,6 +195,14 @@ try {
   await dash.getByRole('button', { name: 'Confirm: Send the first version' }).click();
   await dash.getByRole('button', { name: 'Confirm: Send the first version' }).waitFor({ state: 'detached' });
   check(true, 'a promise can be confirmed after the call');
+  await dash.getByRole('button', { name: 'Write follow-up email' }).click();
+  await dash.getByLabel('Subject').waitFor();
+  await dash.waitForFunction(() => document.querySelector('[id$="-subject"]')?.value === "Next steps after today's call");
+  await dash.getByLabel('Email', { exact: true }).fill('Hi Sarah,\n\nThanks for today. First version by Friday.\n\nBest,\nBhupinder');
+  await dash.getByLabel('Subject').click();
+  await dash.getByRole('button', { name: 'Open in Mail' }).click();
+  check(true, 'a follow-up email is written on request and can be edited');
+  await shot('followup-1280');
   await dash.getByRole('button', { name: 'Done' }).click();
 
   await dash.getByRole('button', { name: 'Clients', exact: true }).click();
@@ -213,8 +221,14 @@ try {
   await sizeWindow('dashboard', 1280, 820);
   await dash.getByRole('tab', { name: 'Project' }).click();
   check((await dash.getByLabel('Budget').inputValue()) === '$5,000', 'a confirmed fact fills the project facts');
+  await dash.getByRole('tab', { name: /Meetings/ }).click();
+  // The email section opens on its own once an email has been written.
+  await dash.getByLabel('Email', { exact: true }).waitFor();
+  check((await dash.getByLabel('Email', { exact: true }).inputValue()).includes('Bhupinder'), 'the edited email is kept with the meeting');
   await dash.getByRole('button', { name: 'Home', exact: true }).click();
   await dash.getByText('Recent sessions').waitFor();
+  check(await dash.getByText('I will: Send the first version').isVisible(), 'open promises are listed on Home');
+  check(await dash.getByText(/We talked about the first version of the store\./).isVisible(), 'recent sessions show a one-line summary');
   await dash.waitForTimeout(500);
   await shot('home-1280');
   for (const width of [900, 1280]) {

@@ -121,10 +121,12 @@ export function fakeProviders(): Record<ProviderId, Provider> {
       const user = req.user;
       const text = req.images?.length
         ? 'The screen shows a red square on a white page.\nSAY: I can see the red square on my screen now.'
-        : user.includes('My answer:')
+        : req.system.includes('follow-up email')
+          ? "Subject: Next steps after today's call\n\nHi,\n\nThanks for the call today. We agreed on the first version by Friday.\n\nBest,\n[Your name]"
+          : user.includes('My answer:')
         ? 'We can deliver it by Friday, with two free revisions.'
         : req.system.includes('Open questions')
-          ? 'Decided\n- First version by Friday\nOpen questions\n- None\nI promised\n- None\nClient promised\n- None\n\n=== REVIEW ===\nME | Send the first version | Friday\nFACT | budget | $5,000\n\n=== PHRASES ===\n- I can have it ready by Friday.'
+          ? 'Summary\nWe talked about the first version of the store.\nRequirements\n- None\nDecided\n- First version by Friday\nBudget and timeline\n- Friday for the first version\nI promised\n- None\nClient promised\n- None\nOpen questions\n- None\n\n=== REVIEW ===\nME | Send the first version | Friday\nFACT | budget | $5,000\n\n=== PHRASES ===\n- I can have it ready by Friday.'
           : 'SHORT: Sure, I can have it ready by Friday.\nDETAILED: Sure. I can have the first version ready by Friday, and then we can review it together.\nSAFE: Let me check my schedule and confirm by tomorrow.';
       for (const part of text.match(/[\s\S]{1,16}/g) ?? []) {
         if (req.signal?.aborted) throw new DOMException('Cancelled', 'AbortError');
