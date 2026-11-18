@@ -291,6 +291,20 @@ export function SettingsView({ services, controller }: { services: Services; con
           </select>
           <span className="field-help">Used from the next session. You can switch style during a call in the copilot.</span>
         </div>
+        <label className="check">
+          <input
+            type="checkbox"
+            checked={settings.clientInHindi}
+            onChange={(e) => update({ ...settings, clientInHindi: e.target.checked })}
+          />
+          <span>
+            <strong>Show the client’s words in Hindi</strong>
+            <span className="field-help" style={{ display: 'block' }}>
+              A short, simple Hindi meaning under “Client said”, written in the same request as the replies. You can switch it in
+              the copilot during a call. Applies from the next session.
+            </span>
+          </span>
+        </label>
         <div className="field">
           <label className="field-label" htmlFor="custom-instructions">
             Your rules for every reply

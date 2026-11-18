@@ -659,3 +659,14 @@ details > .follow-up {
 .coach-improve .icon {
   color: var(--honey-text);
 }
+
+/* The client's words in Hindi */
+.client-hindi {
+  margin: var(--space-1) 0 0;
+  font-size: var(--text-lg);
+  line-height: 1.6;
+}
+.check-inline {
+  min-height: var(--hit);
+  font-size: var(--text-sm);
+}

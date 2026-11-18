@@ -258,3 +258,17 @@ describe('follow-up email', () => {
     expect(splitEmail('Subj')).toEqual({ subject: '', body: 'Subj' });
   });
 });
+
+describe('Hindi meaning of the client\'s words', () => {
+  it('asks for a HINDI line after the replies only when switched on, and not for rewrites', () => {
+    expect(buildSuggestUser([], 'When can you start?', { hindi: true })).toContain('add one more line that starts with "HINDI:"');
+    expect(buildSuggestUser([], 'When can you start?')).not.toContain('HINDI:');
+    expect(buildSuggestUser([], 'x', { hindi: true, refine: { kind: 'shorter', current: { short: 'a' } } })).not.toContain('HINDI:');
+  });
+
+  it('reads the HINDI line apart from the replies', () => {
+    expect(parseSuggestions('SHORT: Monday.\nDETAILED: We can start Monday.\nSAFE: Let me check.\nHINDI: आप कब शुरू कर सकते हैं?')).toEqual({
+      short: 'Monday.', detailed: 'We can start Monday.', safe: 'Let me check.', hindi: 'आप कब शुरू कर सकते हैं?',
+    });
+  });
+});

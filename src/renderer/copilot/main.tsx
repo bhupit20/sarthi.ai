@@ -60,6 +60,7 @@ function Copilot() {
               setStyle: (style) => api.copilot.act({ type: 'setStyle', style }),
               askScreen: (image, question) => api.copilot.act({ type: 'askScreen', image, question }),
               dismissScreen: () => api.copilot.act({ type: 'dismissScreen' }),
+              setHindi: (on) => api.copilot.act({ type: 'setHindi', on }),
               quickType: (text) => api.copilot.act({ type: 'quickType', text }),
               end: () => api.copilot.act({ type: 'end' }),
               copy: (text) => void navigator.clipboard?.writeText(text),

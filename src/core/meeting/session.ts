@@ -47,6 +47,8 @@ export interface SessionState {
   replyMs: number | null;
   /** Documents whose passages were sent with the current replies. */
   sources: string[];
+  /** The client's words are also shown in simple Hindi. */
+  hindi: boolean;
   /** The latest question about a screenshot. The picture itself is never kept. */
   screen: { question: string; answer: string; say: string; busy: boolean } | null;
 }
@@ -152,6 +154,7 @@ const INITIAL: SessionState = {
   replyMs: null,
   sources: [],
   screen: null,
+  hindi: false,
 };
 
 /** What the replies on screen answer, kept so they can be rewritten. */
@@ -243,6 +246,7 @@ export class MeetingSession {
       lastClientText: lastClient?.text ?? '',
       meeting,
       style: memory.style ?? 'natural',
+      hindi: settings.clientInHindi === true,
     });
   }
 
@@ -257,6 +261,14 @@ export class MeetingSession {
     this.set({ style });
     const { short, detailed, safe } = this.state.suggestions;
     if (this.target && (short || detailed || safe || this.state.suggesting)) this.suggest();
+  }
+
+  /** Show (or stop showing) the client's words in Hindi; the replies on screen are asked for again to add it. */
+  setHindi(on: boolean): void {
+    if (this.state.phase !== 'live' || on === this.state.hindi) return;
+    this.set({ hindi: on });
+    const { short, detailed, safe, hindi } = this.state.suggestions;
+    if (on && !hindi && this.target && (short || detailed || safe || this.state.suggesting)) this.suggest();
   }
 
   setListening(listening: boolean): void {
@@ -389,6 +401,7 @@ export class MeetingSession {
     const user = buildSuggestUser(transcript, target.focus, {
       guidance: target.guidance,
       knowledge: target.knowledge,
+      hindi: this.state.hindi,
       refine: refine ? { kind: refine, current } : undefined,
     });
     let text = '';
@@ -406,6 +419,8 @@ export class MeetingSession {
               text += t;
               const parsed = parseSuggestions(text);
               if (refine && Object.keys(parsed).length === 0) return;
+              // A rewrite asks for new replies only; the Hindi meaning of the client's words stays.
+              if (refine && current.hindi && !parsed.hindi) parsed.hindi = current.hindi;
               const first = !timed && Object.keys(parsed).length > 0;
               if (first) timed = true;
               this.set(first ? { suggestions: parsed, replyMs: this.deps.now() - startedAt } : { suggestions: parsed });

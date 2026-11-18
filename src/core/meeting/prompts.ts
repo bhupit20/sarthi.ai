@@ -132,6 +132,8 @@ export interface SuggestExtras {
   refine?: { kind: RefineKind; current: Suggestions };
   /** Passages from the owner's documents that fit the client's words, already numbered (formatPassages). */
   knowledge?: string;
+  /** Also give the meaning of the client's words in simple Hindi. */
+  hindi?: boolean;
 }
 
 function currentReplies(s: Suggestions): string {
@@ -146,8 +148,12 @@ export function buildSuggestUser(transcript: TranscriptLine[], lastClientText: s
   const knowledge = extras.knowledge?.trim()
     ? `\n\nFrom my documents (use these facts exactly; if they do not answer the question, do not guess, leave [___]):\n${extras.knowledge.trim()}`
     : '';
+  const hindi =
+    extras.hindi && !extras.refine
+      ? '\n\nAfter the three replies, add one more line that starts with "HINDI:" and gives the meaning of what the client just said, in simple everyday Hindi written in Devanagari, in one or two short sentences. Keep names, numbers and technical words as they are.'
+      : '';
   return `The conversation so far:
-${conversation(transcript, LIMITS.liveTranscriptChars)}${knowledge}${guidance}${refine}
+${conversation(transcript, LIMITS.liveTranscriptChars)}${knowledge}${guidance}${refine}${hindi}
 
 Give me the three replies (SHORT, DETAILED, SAFE) to what the client just said:
 ${lastClientText}`;
@@ -288,7 +294,7 @@ export function splitSummary(text: string): { summary: string; practice: string[
   return { summary, practice, review: section(reviewAt, REVIEW_MARKER).trim() };
 }
 
-const LABEL = /^[ \t]*[*_]*[ \t]*(short|detailed|safe)[ \t]*[*_]*[ \t]*:[ \t]*[*_]*/gim;
+const LABEL = /^[ \t]*[*_]*[ \t]*(short|detailed|safe|hindi)[ \t]*[*_]*[ \t]*:[ \t]*[*_]*/gim;
 
 function clean(text: string): string {
   return text

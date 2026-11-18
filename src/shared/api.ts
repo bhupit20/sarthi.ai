@@ -30,6 +30,7 @@ export type CopilotAction =
   | { type: 'keepListening' }
   | { type: 'askScreen'; image: string; question: string }
   | { type: 'dismissScreen' }
+  | { type: 'setHindi'; on: boolean }
   | { type: 'quickType'; text: string }
   | { type: 'end' }
   | { type: 'dismissError' }

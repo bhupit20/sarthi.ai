@@ -264,6 +264,25 @@ describe('MeetingSession', () => {
     expect(system).not.toContain('Set up the domain');
   });
 
+  it('adds the Hindi meaning when switched on, and keeps it through a rewrite', async () => {
+    await say('b1', 'Sarah', 'When can you start the project?');
+    calls[0]!.cb.onDelta('SHORT: Monday.\nDETAILED: We can start Monday.\nSAFE: Let me check.');
+    calls[0]!.resolve();
+    await settle();
+    session.setHindi(true);
+    await settle();
+    expect(calls[1]!.req.user).toContain('"HINDI:"');
+    calls[1]!.cb.onDelta('SHORT: Monday.\nDETAILED: We can start Monday.\nSAFE: Let me check.\nHINDI: आप कब शुरू करेंगे?');
+    calls[1]!.resolve();
+    await settle();
+    expect(session.getState().suggestions.hindi).toBe('आप कब शुरू करेंगे?');
+    session.refine('shorter');
+    await settle();
+    expect(calls[2]!.req.user).not.toContain('"HINDI:"');
+    calls[2]!.cb.onDelta('SHORT: Monday.\nDETAILED: Monday works.\nSAFE: I will check.');
+    expect(session.getState().suggestions.hindi).toBe('आप कब शुरू करेंगे?');
+  });
+
   it('asks about a screenshot with the screen job and keeps no picture', async () => {
     await say('b1', 'Sarah', 'Can you see the checkout error?');
     void session.askScreen('data:image/jpeg;base64,QUJD', 'What is this error?');

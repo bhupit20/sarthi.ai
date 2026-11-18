@@ -173,6 +173,10 @@ export class SessionController {
     void this.session?.askScreen(image, question);
   }
 
+  setHindi(on: boolean): void {
+    this.session?.setHindi(on);
+  }
+
   dismissScreen(): void {
     this.session?.dismissScreen();
   }

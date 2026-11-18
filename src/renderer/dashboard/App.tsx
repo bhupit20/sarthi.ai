@@ -56,6 +56,7 @@ export function App({ services }: { services: Services }) {
       else if (action.type === 'keepListening') controller.keepListening();
       else if (action.type === 'askScreen') controller.askScreen(String(action.image), String(action.question));
       else if (action.type === 'dismissScreen') controller.dismissScreen();
+      else if (action.type === 'setHindi') controller.setHindi(action.on === true);
       else if (action.type === 'quickType') controller.quickType(action.text);
       else if (action.type === 'end') void controller.end();
       else if (action.type === 'dismissError') controller.dismissError();

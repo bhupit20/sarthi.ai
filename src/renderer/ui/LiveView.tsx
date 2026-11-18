@@ -17,6 +17,8 @@ export interface LiveActions {
   /** Ask about a screenshot the owner has looked at and chosen to send. */
   askScreen(image: string, question: string): void;
   dismissScreen(): void;
+  /** Show the client's words in simple Hindi too. */
+  setHindi(on: boolean): void;
   end(): void;
   copy(text: string): void;
   dismissError(): void;
@@ -86,6 +88,17 @@ export function LiveView({ state, actions, status, compact = false }: LiveViewPr
           {state.intent.length > 0 && <span className="section-meta">{state.intent.join(' · ')}</span>}
         </div>
         <p className="client-said">{state.lastClientText || <span className="muted">Listening…</span>}</p>
+        {state.hindi && state.suggestions.hindi ? (
+          <p className="client-hindi" lang="hi">
+            {state.suggestions.hindi}
+          </p>
+        ) : state.hindi && state.suggesting ? (
+          <p className="client-hindi muted">Hindi meaning comes after the replies…</p>
+        ) : null}
+        <label className="check check-inline">
+          <input type="checkbox" checked={state.hindi} onChange={(e) => actions.setHindi(e.target.checked)} />
+          <span>Hindi meaning</span>
+        </label>
         {state.skipped && (
           <p className="muted skipped">
             Then: “{state.skipped}” · No reply needed. Press Alt+S if you want one.

@@ -161,6 +161,12 @@ try {
   await copilot.getByLabel('Style', { exact: true }).selectOption('professional');
   await copilot.getByText('Sure, I can have it ready by Friday.').waitFor();
   check((await dash.getByLabel('Style', { exact: true }).inputValue()) === 'professional', 'the reply style can be switched from the copilot');
+  // The tick box follows the session, which lives in the dashboard: click, then wait for the result.
+  await copilot.getByLabel('Hindi meaning').click();
+  await copilot.getByText('क्लाइंट पूछ रहे हैं कि आप देश के लिए क्या कर सकते हैं।').waitFor();
+  check(true, 'the client\'s words can be shown in Hindi');
+  await copilot.getByLabel('Hindi meaning').click();
+  await copilot.waitForFunction(() => !document.querySelector('.client-hindi'));
   await copilot.getByRole('button', { name: 'Ask about my screen' }).click();
   await copilot.getByAltText('The screenshot you are about to send').waitFor();
   check(true, 'a screenshot is shown before anything is sent');

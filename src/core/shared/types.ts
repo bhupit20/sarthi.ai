@@ -42,6 +42,8 @@ export interface Settings {
   listenToMic: boolean;
   /** Notice when a Zoom, Meet, Teams or Webex call starts or ends, and offer to start or end the session. */
   detectCalls: boolean;
+  /** Show the meaning of the client's words in simple Hindi, next to the replies. */
+  clientInHindi: boolean;
 }
 
 export interface Profile {
@@ -154,6 +156,8 @@ export interface Suggestions {
   short?: string;
   detailed?: string;
   safe?: string;
+  /** What the client said, in simple Hindi (only when Hindi meaning is on). */
+  hindi?: string;
 }
 
 /** What the owner is sharing in Meet. "browser" means a single tab. */

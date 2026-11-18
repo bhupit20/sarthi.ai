@@ -34,6 +34,7 @@ export const DEFAULT_SETTINGS: Settings = {
   googleClientId: '',
   listenToMic: true,
   detectCalls: true,
+  clientInHindi: false,
 };
 
 /** Size limits (characters) for each part of the prompt. */
