@@ -25,7 +25,7 @@ export const DEFAULT_SETTINGS: Settings = {
   live: { provider: 'claude', model: DEFAULT_MODELS.claude.live },
   summary: { provider: 'claude', model: DEFAULT_MODELS.claude.summary },
   fallbackOrder: ['claude', 'gemini', 'openai', 'nvidia'],
-  pauseMs: 1200,
+  pauseMs: 800,
   myMeetName: '',
   replyTo: 'questions',
   googleClientId: '',

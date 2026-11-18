@@ -17,6 +17,7 @@ const api: SarthiApi = {
   ai: {
     start: (id, job, request, settings) => ipcRenderer.send(CHANNELS.aiStart, id, job, request, settings),
     cancel: (id) => ipcRenderer.send(CHANNELS.aiCancel, id),
+    warm: (job, settings) => ipcRenderer.send(CHANNELS.aiWarm, job, settings),
     onEvent: (listener) => listen(CHANNELS.aiEvent, listener),
     test: (provider, model) => ipcRenderer.invoke(CHANNELS.aiTest, provider, model),
     models: (provider) => ipcRenderer.invoke(CHANNELS.aiModels, provider),

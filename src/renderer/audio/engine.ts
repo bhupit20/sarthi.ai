@@ -29,6 +29,8 @@ export interface EngineOptions {
    * still hand over a stream, but a silent one.
    */
   checkCallPermission?(): Promise<boolean>;
+  /** Someone started or stopped speaking, before the words are transcribed. */
+  onVoice?(source: Source): void;
 }
 
 const RATE = 16000;
@@ -95,6 +97,7 @@ export class ListeningEngine {
       sampleRate: RATE,
       pauseMs: this.options.pauseMs,
       onUtterance: (utterance) => this.enqueue(source, utterance),
+      onVoiceStart: () => this.options.onVoice?.(source),
     });
     this.detectors.set(source, detector);
     const capture = new AudioWorkletNode(context, 'sarthi-capture');
@@ -167,6 +170,7 @@ export class ListeningEngine {
   }
 
   private enqueue(source: Source, utterance: Utterance): void {
+    this.options.onVoice?.(source);
     this.heard[source]++;
     this.checkCallHeard();
     this.queue.push({ source, utterance });

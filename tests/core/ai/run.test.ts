@@ -64,6 +64,17 @@ describe('runJob', () => {
     expect(calls[0]).toMatchObject({ id: 'claude', key: 'ck', req: { model: DEFAULT_SETTINGS.live.model, fast: true, system: 's', user: 'u' } });
   });
 
+  it('hands the given fetch to the provider', async () => {
+    const seen: unknown[] = [];
+    const provider: Provider = { id: 'claude', stream: async (_req, _key, onDelta, fetchFn) => { seen.push(fetchFn); onDelta('ok'); } };
+    const fetchFn = (async () => new Response('')) as typeof fetch;
+    await runJob('live', base, settings({ claude: 'c' }), { onDelta: () => {}, onProvider: () => {} }, {
+      providers: { claude: provider, openai: provider, gemini: provider, nvidia: provider },
+      fetchFn,
+    });
+    expect(seen).toEqual([fetchFn]);
+  });
+
   it('marks summary requests as not fast', async () => {
     const { providers, calls } = fakeProviders({});
     await runJob('summary', base, settings({ claude: 'ck' }), { onDelta: () => {}, onProvider: () => {} }, { providers });

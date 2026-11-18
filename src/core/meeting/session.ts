@@ -37,6 +37,11 @@ export interface SessionState {
   refining: RefineKind | null;
   /** How replies sound in this session. */
   style: ReplyStyle;
+  /**
+   * Milliseconds from the client finishing (or the owner pressing a button)
+   * to the first reply on screen. Null until a reply arrives.
+   */
+  replyMs: number | null;
 }
 
 export interface SessionDeps {
@@ -106,6 +111,7 @@ const INITIAL: SessionState = {
   intent: [],
   refining: null,
   style: 'natural',
+  replyMs: null,
 };
 
 /** What the replies on screen answer, kept so they can be rewritten. */
@@ -301,6 +307,10 @@ export class MeetingSession {
     this.suggestAbort = abort;
     const seq = ++this.suggestSeq;
     const newest = () => seq === this.suggestSeq;
+    // Automatic replies are timed from when the client stopped talking.
+    const lastClient = [...this.state.transcript].reverse().find((l) => !l.own);
+    const startedAt = opts.auto && !refine && lastClient ? Math.min(lastClient.at, this.deps.now()) : this.deps.now();
+    let timed = false;
     this.set({
       // Rewritten replies take the place of the old ones only once they arrive.
       suggestions: refine ? current : {},
@@ -312,6 +322,7 @@ export class MeetingSession {
       skipped: null,
       intent: target.labels,
       refining: refine ?? null,
+      replyMs: null,
     });
 
     const transcript = this.state.transcript;
@@ -333,7 +344,10 @@ export class MeetingSession {
               if (!newest()) return;
               text += t;
               const parsed = parseSuggestions(text);
-              if (!refine || Object.keys(parsed).length > 0) this.set({ suggestions: parsed });
+              if (refine && Object.keys(parsed).length === 0) return;
+              const first = !timed && Object.keys(parsed).length > 0;
+              if (first) timed = true;
+              this.set(first ? { suggestions: parsed, replyMs: this.deps.now() - startedAt } : { suggestions: parsed });
             },
             onProvider: (provider) => {
               if (newest()) this.set({ provider });

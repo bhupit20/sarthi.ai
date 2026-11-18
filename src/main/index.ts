@@ -147,7 +147,12 @@ app.whenReady().then(() => {
   });
 
   const keys = new KeyStore(join(app.getPath('userData'), 'keys.json'), TEST ? testCipher : safeStorage);
-  const ai = new AiService(keys, TEST ? fakeProviders() : undefined);
+  const ai = new AiService(keys, TEST ? fakeProviders() : undefined, {
+    // Chromium's network stack keeps connections (and HTTP/2) open between
+    // replies, so each reply skips the TCP and TLS handshake.
+    fetchFn: ((input: string | URL | Request, init?: RequestInit) => net.fetch(input as string, init)) as typeof fetch,
+    preconnect: (url) => session.defaultSession.preconnect({ url, numSockets: 1 }),
+  });
 
   // Hearing the call: the dashboard asks for display media, and gets the
   // system audio ("loopback") of the whole Mac. The video track is dropped.
@@ -175,6 +180,7 @@ app.whenReady().then(() => {
   });
   ipcMain.on(CHANNELS.aiStart, (event, id, job, request, settings) => ai.start(event.sender, id, job, request, settings));
   ipcMain.on(CHANNELS.aiCancel, (_e, id: string) => ai.cancel(id));
+  ipcMain.on(CHANNELS.aiWarm, (_e, job, settings) => ai.warm(job, settings));
   ipcMain.handle(CHANNELS.aiTest, (_e, provider: ProviderId, model: string) => ai.test(provider, model));
   ipcMain.handle(CHANNELS.aiModels, (_e, provider: ProviderId) => ai.models(provider));
 

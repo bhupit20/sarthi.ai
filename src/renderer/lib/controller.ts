@@ -78,12 +78,19 @@ export class SessionController {
     this.stopSession = session.subscribe((state) => this.set({ session: state }));
     this.set({ session: session.getState(), clientName: client?.name ?? '' });
 
+    // Open the connection to the AI provider while the client is still talking.
+    const { keys: _keys, ...publicSettings } = settings;
+    const warm = () => sarthi().ai.warm('live', publicSettings);
+    warm();
     const engine = new ListeningEngine({
       transcriber: this.transcriber,
       pauseMs: Math.min(settings.pauseMs, 1200),
       listenToMic: settings.listenToMic,
       testCallAudioUrl: sarthi().test?.callAudioUrl,
       checkCallPermission: async () => (await sarthi().permissions.status()).screen === 'granted',
+      onVoice: (source) => {
+        if (source === 'client') warm();
+      },
       onSpeech: (source, text, at) => {
         this.heardSpeech();
         session.addSpeech(source, text, at);

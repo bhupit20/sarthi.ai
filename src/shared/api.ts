@@ -50,6 +50,8 @@ export interface SarthiApi {
   ai: {
     start(id: string, job: Job, request: AiRequest, settings: PublicSettings): void;
     cancel(id: string): void;
+    /** Open the connection to the provider that will answer next. */
+    warm(job: Job, settings: PublicSettings): void;
     onEvent(listener: (event: AiEvent) => void): () => void;
     test(provider: ProviderId, model: string): Promise<WireError | null>;
     models(provider: ProviderId): Promise<{ models?: string[]; error?: WireError }>;
@@ -80,6 +82,7 @@ export const CHANNELS = {
   keysSet: 'keys:set',
   aiStart: 'ai:start',
   aiCancel: 'ai:cancel',
+  aiWarm: 'ai:warm',
   aiEvent: 'ai:event',
   aiTest: 'ai:test',
   aiModels: 'ai:models',

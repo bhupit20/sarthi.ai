@@ -1,6 +1,6 @@
 import type { WebContents } from 'electron';
 import { listModels, PROVIDERS, type Provider } from '../core/ai/providers';
-import { runJob } from '../core/ai/run';
+import { providerOrder, runJob } from '../core/ai/run';
 import type { Job, ProviderId } from '../core/shared/types';
 import { CHANNELS, type AiEvent, type AiRequest, type PublicSettings } from '../shared/api';
 import { toWire, type WireError } from '../shared/wire';
@@ -10,13 +10,38 @@ import type { KeyStore } from './secrets';
  * Runs AI requests for the windows. Keys are added here, in the main process,
  * and answers stream back as events. Each request can be cancelled by id.
  */
+/** Where each provider answers, so a connection can be opened ahead of a request. */
+export const PROVIDER_ORIGINS: Record<ProviderId, string> = {
+  claude: 'https://api.anthropic.com',
+  openai: 'https://api.openai.com',
+  gemini: 'https://generativelanguage.googleapis.com',
+  nvidia: 'https://integrate.api.nvidia.com',
+};
+
+export interface NetworkOptions {
+  /** Chromium's fetch keeps connections open between replies; Node's closes them after 4 s idle. */
+  fetchFn?: typeof fetch;
+  /** Opens a connection to an origin without sending a request. */
+  preconnect?(origin: string): void;
+}
+
 export class AiService {
   private running = new Map<string, AbortController>();
 
   constructor(
     private readonly keys: KeyStore,
     private readonly providers: Record<ProviderId, Provider> = PROVIDERS,
+    private readonly network: NetworkOptions = {},
   ) {}
+
+  /**
+   * The client is speaking: open the connection to the provider that will
+   * answer, so the reply request does not wait for a handshake.
+   */
+  warm(job: Job, settings: PublicSettings): void {
+    const first = providerOrder(job, { ...settings, keys: this.keys.all() })[0];
+    if (first) this.network.preconnect?.(PROVIDER_ORIGINS[first]);
+  }
 
   start(sender: WebContents, id: string, job: Job, request: AiRequest, settings: PublicSettings): void {
     const abort = new AbortController();
@@ -29,7 +54,7 @@ export class AiService {
       { ...request, signal: abort.signal },
       { ...settings, keys: this.keys.all() },
       { onDelta: (text) => send({ type: 'delta', text }), onProvider: (provider) => send({ type: 'provider', provider }) },
-      { providers: this.providers },
+      { providers: this.providers, fetchFn: this.network.fetchFn },
     ).then(
       () => send({ type: 'done' }),
       (error) => send({ type: 'error', error: toWire(error) }),

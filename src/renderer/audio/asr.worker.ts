@@ -48,6 +48,9 @@ async function load(): Promise<AutomaticSpeechRecognitionPipeline> {
       self.postMessage({ type: 'progress', loaded, total } satisfies WorkerReply);
     },
   });
+  // The first run compiles the GPU programs, which can take seconds. Do it
+  // now, on a second of silence, so the client's first words are not slowed.
+  await model(new Float32Array(16000)).catch(() => {});
   self.postMessage({ type: 'ready', device } satisfies WorkerReply);
   return model;
 }

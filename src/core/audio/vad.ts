@@ -8,6 +8,8 @@ export interface Utterance {
 export interface VoiceDetectorOptions {
   sampleRate: number;
   onUtterance(u: Utterance): void;
+  /** Speech has just started (the utterance may still turn out to be a click). */
+  onVoiceStart?(): void;
   /** Silence that ends an utterance. */
   pauseMs?: number;
   /** Speech needed before it counts as an utterance (drops clicks and coughs). */
@@ -81,6 +83,7 @@ export class VoiceDetector {
         this.startedAt = at - (this.current.length - 1) * ms;
         this.speechMs = ms;
         this.silenceMs = 0;
+        this.options.onVoiceStart?.();
       }
       return;
     }

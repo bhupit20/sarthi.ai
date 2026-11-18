@@ -94,6 +94,19 @@ describe('MeetingSession', () => {
     });
   });
 
+  it('times the first reply from when the client stopped talking', async () => {
+    const spokeAt = Date.now();
+    session.addSpeech('client', 'When can you deliver the first version?', spokeAt);
+    await settle();
+    expect(session.getState().replyMs).toBeNull();
+    vi.advanceTimersByTime(1500);
+    calls[0]!.cb.onDelta('SHORT: By Friday.');
+    expect(session.getState().replyMs).toBe(1500);
+    vi.advanceTimersByTime(800);
+    calls[0]!.cb.onDelta('\nDETAILED: We can deliver by Friday.');
+    expect(session.getState().replyMs).toBe(1500);
+  });
+
   it('cancels the older request when the client speaks again, and ignores its late text', async () => {
     await say('b1', 'Sarah', 'When can you deliver the first version?');
     const firstSignal = calls[0]!.req.signal!;

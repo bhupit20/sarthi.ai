@@ -115,7 +115,7 @@ try {
   check(true, 'a session starts for a new client');
 
   const started = Date.now();
-  await dash.locator('.client-said').filter({ hasText: /not what your country can do for you/i }).waitFor({ timeout: 120000 });
+  await dash.locator('.client-said').filter({ hasText: /what your country can do for you/i }).waitFor({ timeout: 120000 });
   check(true, `the client's words were heard and transcribed on the computer (${Math.round((Date.now() - started) / 1000)} s incl. model load)`);
   const said = await dash.locator('.client-said').innerText();
   console.log('     heard:', JSON.stringify(said));

@@ -54,6 +54,15 @@ describe('VoiceDetector', () => {
     expect(got[0]!.startedAt).toBeLessThanOrEqual(1000);
   });
 
+  it('says when speech starts, once per utterance', () => {
+    let starts = 0;
+    const { got } = run([frames('silence', 400), frames('speech', 600), frames('silence', 900), frames('speech', 600), frames('silence', 900)], {
+      onVoiceStart: () => starts++,
+    });
+    expect(got).toHaveLength(2);
+    expect(starts).toBe(2);
+  });
+
   it('keeps a short breath inside one utterance', () => {
     const { got } = run([frames('speech', 1000), frames('silence', 300), frames('speech', 1000), frames('silence', 1000)]);
     expect(got).toHaveLength(1);

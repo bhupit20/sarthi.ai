@@ -21,6 +21,8 @@ export interface RunCallbacks {
 export interface RunDeps {
   providers?: Record<ProviderId, Provider>;
   firstTokenTimeoutMs?: number;
+  /** The fetch used for provider requests (the main process passes Chromium's, which keeps connections open). */
+  fetchFn?: typeof fetch;
 }
 
 export type JobRequest = Pick<ChatRequest, 'system' | 'user' | 'maxTokens' | 'signal'>;
@@ -66,6 +68,7 @@ export async function runJob(job: Job, req: JobRequest, s: Settings, cb: RunCall
           }
           cb.onDelta(text);
         },
+        deps.fetchFn,
       );
       if (answered) return;
       lastError = new ProviderError(id, null, 'The provider returned an empty answer.');

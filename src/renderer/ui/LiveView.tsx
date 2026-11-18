@@ -95,7 +95,10 @@ export function LiveView({ state, actions, status, compact = false }: LiveViewPr
             Say this
           </h2>
           {state.provider && (hasReplies || state.suggesting) && (
-            <span className="section-meta">by {PROVIDER_NAMES[state.provider]}</span>
+            <span className="section-meta">
+              by {PROVIDER_NAMES[state.provider]}
+              {state.replyMs !== null && ` · in ${(state.replyMs / 1000).toFixed(1)} s`}
+            </span>
           )}
         </div>
         <div className="style-row">
