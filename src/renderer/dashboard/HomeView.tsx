@@ -135,9 +135,9 @@ export function HomeView({
           action: { label: 'Open settings', run: () => sarthi().permissions.openSettings('screen') },
         },
         {
-          done: live.engine.model.state === 'ready',
+          done: live.engine.model.state === 'ready' || live.engine.model.downloaded === true,
           title: 'Download the speech model',
-          help: 'About 80 MB, once. Speech is turned into text on this Mac.',
+          help: 'Once, 80–300 MB. Speech is turned into text on this Mac.',
           action:
             live.engine.model.state === 'loading'
               ? undefined

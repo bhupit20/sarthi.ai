@@ -6,6 +6,19 @@ export interface TranscriberStatus {
   progress: number;
   device?: string;
   error?: string;
+  /** The model files are already on this Mac (kept between restarts). */
+  downloaded?: boolean;
+}
+
+/** True when the speech library's cache already holds the Whisper model. */
+async function modelInCache(): Promise<boolean> {
+  try {
+    if (typeof caches === 'undefined') return false;
+    const keys = await (await caches.open('transformers-cache')).keys();
+    return keys.some((r) => r.url.includes('whisper-base.en') && r.url.includes('encoder_model'));
+  } catch {
+    return false;
+  }
 }
 
 /** Talks to the speech worker. Transcriptions run one at a time, in order. */
@@ -19,7 +32,11 @@ export class Transcriber {
   constructor(
     private readonly onStatus: (status: TranscriberStatus) => void = () => {},
     private readonly modelHost?: string,
-  ) {}
+  ) {
+    void modelInCache().then((downloaded) => {
+      if (downloaded && !this.status.downloaded) this.set({ downloaded: true });
+    });
+  }
 
   getStatus(): TranscriberStatus {
     return this.status;
@@ -40,7 +57,7 @@ export class Transcriber {
         if (reply.type === 'progress') {
           this.set({ progress: reply.total ? reply.loaded / reply.total : 0 });
         } else if (reply.type === 'ready') {
-          this.set({ state: 'ready', progress: 1, device: reply.device });
+          this.set({ state: 'ready', progress: 1, device: reply.device, downloaded: true });
           resolve();
         } else if (reply.type === 'text') {
           this.waiting.get(reply.id)?.resolve(reply.text);

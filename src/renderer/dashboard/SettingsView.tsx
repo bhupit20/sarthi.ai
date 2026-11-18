@@ -424,7 +424,9 @@ export function SettingsView({ services, controller }: { services: Services; con
                     ? 'Downloading…'
                     : model.state === 'error'
                       ? `Could not load: ${model.error}`
-                      : 'Downloads once, about 80 MB.'}
+                      : model.downloaded
+                        ? 'Downloaded. It loads when you start listening.'
+                        : 'Downloads once, 80–300 MB.'}
               </span>
             </span>
             {model.state !== 'ready' && model.state !== 'loading' && (
