@@ -3,6 +3,7 @@ import { CALL_APP_NAMES, type DetectedCall } from '../../core/audio/calls';
 import { buildQuickTypeUser } from '../../core/meeting/prompts';
 import { SessionController } from '../lib/controller';
 import { sarthi } from '../lib/bridge';
+import { AnalyticsView } from '../ui/AnalyticsView';
 import { AnswersView } from '../ui/AnswersView';
 import { ClientsView } from '../ui/ClientsView';
 import { DocumentsView } from '../ui/DocumentsView';
@@ -15,7 +16,7 @@ import { LiveScreen } from './LiveScreen';
 import type { Services } from './services';
 import { SettingsView } from './SettingsView';
 
-export type View = 'home' | 'live' | 'clients' | 'documents' | 'answers' | 'practice' | 'settings';
+export type View = 'home' | 'live' | 'clients' | 'documents' | 'answers' | 'practice' | 'analytics' | 'settings';
 
 const NAV: Array<{ group: string; items: Array<{ view: View; label: string; icon: IconName }> }> = [
   {
@@ -32,6 +33,7 @@ const NAV: Array<{ group: string; items: Array<{ view: View; label: string; icon
       { view: 'documents', label: 'Documents', icon: 'fileText' },
       { view: 'answers', label: 'Answers', icon: 'message' },
       { view: 'practice', label: 'Practice', icon: 'book' },
+      { view: 'analytics', label: 'Analytics', icon: 'chart' },
     ],
   },
   { group: 'App', items: [{ view: 'settings', label: 'Settings', icon: 'settings' }] },
@@ -58,6 +60,8 @@ export function App({ services }: { services: Services }) {
       else if (action.type === 'dismissScreen') controller.dismissScreen();
       else if (action.type === 'setHindi') controller.setHindi(action.on === true);
       else if (action.type === 'quickType') controller.quickType(action.text);
+      else if (action.type === 'readAloud') controller.readAloud(String(action.text));
+      else if (action.type === 'stopReading') controller.stopReading();
       else if (action.type === 'end') void controller.end();
       else if (action.type === 'dismissError') controller.dismissError();
     });
@@ -192,6 +196,11 @@ export function App({ services }: { services: Services }) {
           {view === 'practice' && (
             <main>
               <PracticeView listMeetings={listMeetings} listClients={listClients} onStartMeeting={() => setView('home')} />
+            </main>
+          )}
+          {view === 'analytics' && (
+            <main>
+              <AnalyticsView db={services.deps.db} now={services.deps.now} />
             </main>
           )}
           {view === 'settings' && (

@@ -27,6 +27,11 @@ const api: SarthiApi = {
     onState: (listener) => listen(CHANNELS.callsState, listener),
     notify: (title, body) => ipcRenderer.send(CHANNELS.callsNotify, title, body),
   },
+  speech: {
+    say: (text, wordsPerMinute) => ipcRenderer.send(CHANNELS.speechSay, text, wordsPerMinute),
+    stop: () => ipcRenderer.send(CHANNELS.speechStop),
+    onState: (listener) => listen(CHANNELS.speechState, listener),
+  },
   mail: {
     compose: (subject, body) => ipcRenderer.send(CHANNELS.mailCompose, subject, body),
   },

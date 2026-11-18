@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { isReadAloudMode, isReadAloudSpeed } from '../../core/meeting/speech';
 import { loadPrepared, savePrepared } from '../../core/meeting/prepared';
 import { errorMessage } from '../../core/meeting/session';
 import {
@@ -305,6 +306,44 @@ export function SettingsView({ services, controller }: { services: Services; con
             </span>
           </span>
         </label>
+        <div className="field">
+          <label className="field-label" htmlFor="read-aloud">
+            Read replies aloud
+          </label>
+          <select
+            id="read-aloud"
+            value={settings.readAloud}
+            onChange={(e) => {
+              if (isReadAloudMode(e.target.value)) update({ ...settings, readAloud: e.target.value });
+            }}
+          >
+            <option value="off">Off</option>
+            <option value="button">When I press the speaker button</option>
+            <option value="auto">Read the Short reply as soon as it is ready</option>
+          </select>
+          <span className="field-help">
+            Your Mac’s own voice, so nothing is sent anywhere and there is no cost. Use headphones, or the client will hear it too.
+            SARTHI ignores its own voice when it listens. Applies from the next session.
+          </span>
+        </div>
+        {settings.readAloud !== 'off' && (
+          <div className="field">
+            <label className="field-label" htmlFor="read-aloud-speed">
+              Reading speed
+            </label>
+            <select
+              id="read-aloud-speed"
+              value={settings.readAloudSpeed}
+              onChange={(e) => {
+                if (isReadAloudSpeed(e.target.value)) update({ ...settings, readAloudSpeed: e.target.value });
+              }}
+            >
+              <option value="slow">Slow</option>
+              <option value="normal">Normal</option>
+              <option value="fast">Fast</option>
+            </select>
+          </div>
+        )}
         <div className="field">
           <label className="field-label" htmlFor="custom-instructions">
             Your rules for every reply

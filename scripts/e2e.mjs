@@ -161,6 +161,13 @@ try {
   await copilot.getByLabel('Style', { exact: true }).selectOption('professional');
   await copilot.getByText('Sure, I can have it ready by Friday.').waitFor();
   check((await dash.getByLabel('Style', { exact: true }).inputValue()) === 'professional', 'the reply style can be switched from the copilot');
+  // Read-aloud: the Mac's voice (silent in tests) reads the Short reply; it can be stopped.
+  await copilot.getByRole('button', { name: 'Read Short reply aloud' }).click();
+  await copilot.getByRole('button', { name: 'Stop reading' }).waitFor();
+  check(true, 'a reply can be read aloud from the copilot');
+  await copilot.getByRole('button', { name: 'Stop reading' }).click();
+  await copilot.getByRole('button', { name: 'Read Short reply aloud' }).waitFor();
+  check(true, 'reading aloud can be stopped');
   // The tick box follows the session, which lives in the dashboard: click, then wait for the result.
   await copilot.getByLabel('Hindi meaning').click();
   await copilot.getByText('क्लाइंट पूछ रहे हैं कि आप देश के लिए क्या कर सकते हैं।').waitFor();
@@ -253,6 +260,18 @@ try {
     await sizeWindow('dashboard', width, 820);
     await dash.waitForTimeout(200);
     check(await fits(dash), `Home fits ${width}px without sideways scrolling`);
+  }
+  await dash.getByRole('button', { name: 'Analytics', exact: true }).click();
+  await dash.getByRole('cell', { name: 'Acme Co' }).waitFor();
+  check((await dash.locator('.kpis dt', { hasText: /^Calls$/ }).locator('xpath=following-sibling::dd').innerText()) === '1', 'Analytics counts the saved call');
+  check((await dash.locator('.kpis dt', { hasText: 'Promises kept' }).locator('xpath=following-sibling::dd').innerText()) === '0 of 1', 'Analytics counts the confirmed promise');
+  await dash.getByLabel('Dates').selectOption('all');
+  check(await dash.getByRole('cell', { name: 'Acme Co' }).isVisible(), 'Analytics follows the date filter');
+  await shot('analytics-1280');
+  for (const width of [900, 1280]) {
+    await sizeWindow('dashboard', width, 820);
+    await dash.waitForTimeout(200);
+    check(await fits(dash), `Analytics fits ${width}px without sideways scrolling`);
   }
   check(errors.length === 0, `no page errors${errors.length ? ': ' + errors.slice(0, 3).join(' | ') : ''}`);
 } catch (error) {

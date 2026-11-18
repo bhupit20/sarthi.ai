@@ -44,7 +44,16 @@ export interface Settings {
   detectCalls: boolean;
   /** Show the meaning of the client's words in simple Hindi, next to the replies. */
   clientInHindi: boolean;
+  /**
+   * The Mac reads a reply aloud: 'off', 'button' (only when the owner presses
+   * the speaker button), or 'auto' (the Short reply as soon as it is written).
+   */
+  readAloud: ReadAloudMode;
+  readAloudSpeed: ReadAloudSpeed;
 }
+
+export type ReadAloudMode = 'off' | 'button' | 'auto';
+export type ReadAloudSpeed = 'slow' | 'normal' | 'fast';
 
 export interface Profile {
   text: string;

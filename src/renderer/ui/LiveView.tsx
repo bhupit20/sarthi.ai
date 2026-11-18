@@ -2,7 +2,8 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { REFINE_LABELS, type RefineKind } from '../../core/meeting/prompts';
 import type { SessionState } from '../../core/meeting/session';
 import { isReplyStyle, REPLY_STYLES, STYLE_LABELS } from '../../core/meeting/styles';
-import { PROVIDER_NAMES, type ReplyStyle, type Suggestions } from '../../core/shared/types';
+import { speakable } from '../../core/meeting/speech';
+import { PROVIDER_NAMES, type ReadAloudMode, type ReplyStyle, type Suggestions } from '../../core/shared/types';
 import { ScreenAsk } from './ScreenAsk';
 import { Icon } from './icons';
 import { Banner, CopyButton } from './ui';
@@ -22,6 +23,29 @@ export interface LiveActions {
   end(): void;
   copy(text: string): void;
   dismissError(): void;
+  /** Read a reply aloud with the Mac's voice. */
+  readAloud?(text: string): void;
+  stopReading?(): void;
+}
+
+/** Read-aloud in this session: off, or the text being read now ('' when quiet). */
+export interface SpeechView {
+  mode: ReadAloudMode;
+  speaking: string;
+}
+
+function ReadAloudButton({ text, label, speech, actions }: { text: string; label: string; speech?: SpeechView; actions: LiveActions }) {
+  if (!speech || speech.mode === 'off' || !actions.readAloud) return null;
+  const reading = speech.speaking !== '' && speech.speaking === speakable(text);
+  return reading ? (
+    <button className="btn btn-icon reading" aria-label="Stop reading" data-tip="Stop reading" onClick={() => actions.stopReading?.()}>
+      <Icon name="stop" size={18} />
+    </button>
+  ) : (
+    <button className="btn btn-icon" aria-label={`Read ${label} aloud`} data-tip="Read aloud (use headphones)" onClick={() => actions.readAloud?.(text)}>
+      <Icon name="volume" size={18} />
+    </button>
+  );
 }
 
 const REFINES: RefineKind[] = ['regenerate', 'shorter', 'detailed', 'natural', 'professional'];
@@ -49,9 +73,10 @@ export interface LiveViewProps {
   status?: ReactNode;
   /** Compact layout for the floating copilot. */
   compact?: boolean;
+  speech?: SpeechView;
 }
 
-export function LiveView({ state, actions, status, compact = false }: LiveViewProps) {
+export function LiveView({ state, actions, status, compact = false, speech }: LiveViewProps) {
   const [rough, setRough] = useState('');
   const [roughError, setRoughError] = useState(false);
   const transcriptEnd = useRef<HTMLDivElement>(null);
@@ -144,6 +169,7 @@ export function LiveView({ state, actions, status, compact = false }: LiveViewPr
             <article className="reply reply-prepared">
               <div className="reply-head">
                 <span className="reply-label">Your prepared answer</span>
+                <ReadAloudButton text={state.prepared.answer} label="your prepared answer" speech={speech} actions={actions} />
                 <CopyButton text={state.prepared.answer} label="Copy your prepared answer" onCopy={actions.copy} />
               </div>
               <p className="reply-text">{state.prepared.answer}</p>
@@ -155,6 +181,7 @@ export function LiveView({ state, actions, status, compact = false }: LiveViewPr
               <article className={`reply reply-${key}`} key={key}>
                 <div className="reply-head">
                   <span className="reply-label">{label}</span>
+                  {text && !state.suggesting && <ReadAloudButton text={text} label={`${label} reply`} speech={speech} actions={actions} />}
                   {text && <CopyButton text={text} label={`Copy ${label} reply`} onCopy={actions.copy} />}
                 </div>
                 {text ? (

@@ -20,7 +20,7 @@ typecheck, build and the end-to-end test pass.
 | 4 | Client & project memory, commitment tracker | Done |
 | 5 | Ask about my screen | Done (NVIDIA picture model not yet tried with the owner's key) |
 | 6 | Meeting intelligence, follow-up email | Done |
-| 7 | Advanced features | Call detection, coaching, Hindi meaning done; read-aloud and analytics not started |
+| 7 | Advanced features | Done: call detection, coaching, Hindi meaning, read-aloud, analytics |
 
 ## Priority 1: conversation intelligence (done)
 
@@ -348,10 +348,10 @@ Known limits:
 - The email has no recipient: client email addresses are not stored yet.
 - Promises have no calendar dates, so no reminders.
 
-## Priority 7: advanced features (three of five done)
+## Priority 7: advanced features (done)
 
-Order chosen with the owner: call detection, coaching, Hindi; read-aloud
-(TTS) and analytics are not started.
+Order chosen with the owner: call detection, coaching, Hindi, then read-aloud
+and analytics.
 
 - **Call detection** (`src/core/audio/calls.ts`, `src/main/calls.ts`): every
   8 s, window titles (only with Screen Recording) and process names on this
@@ -371,11 +371,26 @@ Order chosen with the owner: call detection, coaching, Hindi; read-aloud
   after the three replies (so they are not slowed). Shown under "Client said".
   Switch in the copilot, default in Settings → Replies (off). Rewrites keep
   it.
+- **Read-aloud** (`src/core/meeting/speech.ts`, `src/main/speech.ts`): the
+  Mac's own `say` voice in the main process (text on stdin, one voice at a
+  time, offline, free). Settings → Replies → "Read replies aloud": Off,
+  speaker button (default), or read the Short reply automatically once it is
+  complete (not rewrites); speed Slow/Normal/Fast. Speaker/stop button on each
+  reply in the copilot and Live page. The session drops transcribed lines that
+  repeat what is being read (call audio or microphone), while it plays and 4 s
+  after, so SARTHI never answers its own voice.
+- **Analytics** (`src/core/meeting/analytics.ts`, `AnalyticsView.tsx`, page
+  pattern 9): dates (last 4 / 12 weeks, all time) and client filters; calls,
+  time on calls, share of talking, filler words, promises kept (confirmed
+  vs done); calls-per-week bars with hover/focus numbers; per-call table;
+  Export CSV (download only, formula-safe). All from local data; read-only.
 
-Tests run: `npm test` 30 files / 279 tests passed; `npm run typecheck`
-clean; `npm run e2e` 44/44 (new: a Zoom call offered on Home, its end
+Tests run: `npm test` 33 files / 299 tests passed; `npm run typecheck`
+clean; `npm run e2e` 51/51 (P7 checks: a Zoom call offered on Home, its end
 noticed during the session and the session ended from the prompt, coaching
-note without the microphone, Hindi meaning in the copilot).
+note without the microphone, Hindi meaning in the copilot, a reply read
+aloud and stopped (silent voice in tests), Analytics counts, filter and
+900/1280px fit).
 
 Known limits:
 
@@ -384,6 +399,9 @@ Known limits:
 - Coaching has no speaking pace yet (utterance lengths are not stored).
 - The Hindi meaning is produced by the live model; small models may write
   weaker Hindi.
+- Read-aloud plays on the Mac's default output: with speakers instead of
+  headphones the client hears it. The real `say` voice was not run in tests.
+- Analytics time on calls is session length (start to end), capped at 4 h.
 
 ## Plan for the next priorities
 

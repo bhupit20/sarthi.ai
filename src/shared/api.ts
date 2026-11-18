@@ -32,6 +32,8 @@ export type CopilotAction =
   | { type: 'dismissScreen' }
   | { type: 'setHindi'; on: boolean }
   | { type: 'quickType'; text: string }
+  | { type: 'readAloud'; text: string }
+  | { type: 'stopReading' }
   | { type: 'end' }
   | { type: 'dismissError' }
   | { type: 'openDashboard' };
@@ -70,6 +72,13 @@ export interface SarthiApi {
     onState(listener: (call: DetectedCall | null) => void): () => void;
     /** A Mac notification; clicking it shows the dashboard. */
     notify(title: string, body: string): void;
+  };
+  speech: {
+    /** Read text aloud with the Mac's own voice (words per minute). A new text stops the one being read. */
+    say(text: string, wordsPerMinute: number): void;
+    stop(): void;
+    /** The text being read, or '' when the voice stopped. */
+    onState(listener: (state: { text: string }) => void): () => void;
   };
   mail: {
     /** Opens a new email in the Mac's mail app with this subject and body. It is not sent. */
@@ -122,6 +131,9 @@ export const CHANNELS = {
   callsWatch: 'calls:watch',
   callsState: 'calls:state',
   callsNotify: 'calls:notify',
+  speechSay: 'speech:say',
+  speechStop: 'speech:stop',
+  speechState: 'speech:state',
   copilotShow: 'copilot:show',
   copilotHide: 'copilot:hide',
   copilotToggle: 'copilot:toggle',

@@ -2,7 +2,8 @@ import { CALL_ENDED_AUTO_END_MS, quietAction } from '../../core/audio/watch';
 import { CALL_APP_NAMES, type DetectedCall } from '../../core/audio/calls';
 import type { RefineKind } from '../../core/meeting/prompts';
 import { MeetingSession, type SessionDeps, type SessionState } from '../../core/meeting/session';
-import type { Meeting, ReplyStyle } from '../../core/shared/types';
+import { speakable, SPEECH_RATES } from '../../core/meeting/speech';
+import type { Meeting, ReadAloudMode, ReplyStyle } from '../../core/shared/types';
 import { ListeningEngine, type EngineStatus } from '../audio/engine';
 import { Transcriber, type TranscriberStatus } from '../audio/transcriber';
 import { sarthi } from './bridge';
@@ -15,6 +16,10 @@ export interface LiveSnapshot {
   quiet?: boolean;
   /** The call app's meeting ended during the session (its name, "Zoom"). */
   callEnded?: string;
+  /** How replies may be read aloud in this session. */
+  readAloud?: ReadAloudMode;
+  /** The text the Mac is reading aloud now, or '' / undefined. */
+  speaking?: string;
 }
 
 const IDLE_ENGINE = (model: TranscriberStatus): EngineStatus => ({ call: 'off', mic: 'off', model, queued: 0 });
@@ -34,6 +39,7 @@ export class SessionController {
   private lastSpeechAt = 0;
   private quietTimer: ReturnType<typeof setInterval> | null = null;
   private callEndedAt: number | null = null;
+  private wordsPerMinute = SPEECH_RATES.normal;
 
   constructor(private readonly deps: SessionDeps) {
     this.transcriber = new Transcriber((model) => {
@@ -41,6 +47,10 @@ export class SessionController {
       if (!this.engine) this.set({ engine: { ...this.snapshot.engine, model } });
     }, sarthi().test?.modelHost);
     this.snapshot = { session: null, engine: IDLE_ENGINE(this.transcriber.getStatus()), clientName: '' };
+    sarthi().speech?.onState(({ text }) => {
+      this.session?.speaking(text || null);
+      if ((this.snapshot.speaking ?? '') !== text) this.set({ speaking: text });
+    });
   }
 
   get(): LiveSnapshot {
@@ -79,8 +89,14 @@ export class SessionController {
     const client = await this.deps.db.getClient(clientId);
     this.session = session;
     this.stopSession?.();
-    this.stopSession = session.subscribe((state) => this.set({ session: state }));
-    this.set({ session: session.getState(), clientName: client?.name ?? '' });
+    let previous = session.getState();
+    this.stopSession = session.subscribe((state) => {
+      this.maybeReadAloud(previous, state);
+      previous = state;
+      this.set({ session: state });
+    });
+    this.wordsPerMinute = SPEECH_RATES[settings.readAloudSpeed] ?? SPEECH_RATES.normal;
+    this.set({ session: session.getState(), clientName: client?.name ?? '', readAloud: settings.readAloud });
 
     // Open the connection to the AI provider while the client is still talking.
     const { keys: _keys, ...publicSettings } = settings;
@@ -193,8 +209,27 @@ export class SessionController {
     this.session?.dismissError();
   }
 
+  /** Read a reply aloud with the Mac's voice (only when read-aloud is on). */
+  readAloud(text: string): void {
+    if (!this.isLive() || this.snapshot.readAloud === 'off') return;
+    const words = speakable(text);
+    if (words) sarthi().speech.say(words, this.wordsPerMinute);
+  }
+
+  stopReading(): void {
+    sarthi().speech.stop();
+  }
+
+  /** In 'auto' mode, new replies (not rewrites) are read as soon as the Short one is complete. */
+  private maybeReadAloud(before: SessionState, after: SessionState): void {
+    if (this.snapshot.readAloud !== 'auto') return;
+    const finished = before.suggesting && !after.suggesting && !before.refining && !after.error;
+    if (finished && after.suggestions.short) this.readAloud(after.suggestions.short);
+  }
+
   async end(): Promise<void> {
     if (!this.session || !this.isLive()) return;
+    if (this.snapshot.speaking) this.stopReading();
     this.stopQuietWatch();
     this.callEndedAt = null;
     this.set({ quiet: false, callEnded: undefined });

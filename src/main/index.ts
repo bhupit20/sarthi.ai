@@ -23,6 +23,7 @@ import { toWire } from '../shared/wire';
 import { AiService, TEST_IMAGE, fakeProviders } from './ai';
 import { extractWordText } from './extract';
 import { CallWatcher } from './calls';
+import { macVoice, silentVoice, Speaker } from './speech';
 import { KeyStore, type Cipher } from './secrets';
 
 const TEST = process.env.SARTHI_TEST === '1';
@@ -246,6 +247,16 @@ app.whenReady().then(() => {
     });
     note.show();
   });
+  // Read-aloud with the Mac's own voice; both windows hear what is being read.
+  const speaker = new Speaker(TEST ? silentVoice(1500) : macVoice, (state) => {
+    dashboard?.webContents.send(CHANNELS.speechState, state);
+    copilot?.webContents.send(CHANNELS.speechState, state);
+  });
+  ipcMain.on(CHANNELS.speechSay, (_e, text: unknown, rate: unknown) => {
+    if (process.platform === 'darwin' || TEST) speaker.say(String(text ?? ''), Number(rate));
+  });
+  ipcMain.on(CHANNELS.speechStop, () => speaker.stop());
+  app.on('before-quit', () => speaker.stop());
   // Only a mailto: link built here, from text: the window cannot open other links this way.
   ipcMain.on(CHANNELS.mailCompose, (_e, subject: unknown, body: unknown) => {
     const text = (v: unknown, max: number) => String(v ?? '').slice(0, max);

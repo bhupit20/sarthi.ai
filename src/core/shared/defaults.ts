@@ -35,6 +35,8 @@ export const DEFAULT_SETTINGS: Settings = {
   listenToMic: true,
   detectCalls: true,
   clientInHindi: false,
+  readAloud: 'button',
+  readAloudSpeed: 'normal',
 };
 
 /** Size limits (characters) for each part of the prompt. */

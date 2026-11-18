@@ -2,6 +2,7 @@ import { NoApiKeyError, ProviderError, isAbort } from '../ai/providers';
 import type { runJob } from '../ai/run';
 import { PROVIDER_NAMES } from '../shared/types';
 import { isEcho } from '../audio/echo';
+import { isOwnVoice, OWN_VOICE_TAIL_MS } from './speech';
 import type { Meeting, Profile, ProviderId, ReplyStyle, Settings, Suggestions, TranscriptLine } from '../shared/types';
 import { newId, type Db } from '../storage/db';
 import { KnowledgeIndex, formatPassages } from '../knowledge/search';
@@ -188,6 +189,8 @@ export class MeetingSession {
   private knowledge = new KnowledgeIndex([]);
   /** The client words the last automatic request answered, so the same words are not answered twice. */
   private lastAsked = '';
+  /** What the Mac is reading aloud (or just read), so it is not taken for speech. */
+  private spoken: { text: string; until: number } | null = null;
 
   constructor(private readonly deps: SessionDeps) {}
 
@@ -280,6 +283,15 @@ export class MeetingSession {
   }
 
   /**
+   * The Mac started reading `text` aloud, or (with null) stopped. Lines that
+   * repeat it while it plays, and a few seconds after, are its own voice.
+   */
+  speaking(text: string | null, at: number = this.deps.now()): void {
+    if (text) this.spoken = { text, until: Number.POSITIVE_INFINITY };
+    else if (this.spoken) this.spoken = { ...this.spoken, until: at + OWN_VOICE_TAIL_MS };
+  }
+
+  /**
    * Something was said. `client` is the call audio, `me` the owner's
    * microphone. Microphone text that repeats what the client just said is the
    * call playing through speakers, and is dropped.
@@ -287,6 +299,7 @@ export class MeetingSession {
   addSpeech(source: 'client' | 'me', text: string, at: number = this.deps.now()): void {
     const clean = text.replace(/\s+/g, ' ').trim();
     if (!clean || !this.meeting || this.state.phase !== 'live') return;
+    if (this.spoken && at <= this.spoken.until && isOwnVoice(clean, this.spoken.text)) return;
     if (source === 'me') {
       const recentClient = this.meeting.transcript.filter((l) => !l.own).slice(-5);
       if (isEcho(clean, recentClient, at)) return;

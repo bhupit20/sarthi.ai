@@ -1,3 +1,4 @@
+import { isReadAloudMode, isReadAloudSpeed } from '../meeting/speech';
 import { isReplyStyle } from '../meeting/styles';
 import { DEFAULT_MODELS, DEFAULT_SETTINGS } from '../shared/defaults';
 import { PROVIDER_IDS, type Profile, type ProviderId, type Settings } from '../shared/types';
@@ -23,6 +24,8 @@ export async function loadSettings(kv: KeyValueStore): Promise<Settings> {
     fallbackOrder: completeOrder(stored.fallbackOrder),
     replyStyle: isReplyStyle(stored.replyStyle) ? stored.replyStyle : DEFAULT_SETTINGS.replyStyle,
     customInstructions: typeof stored.customInstructions === 'string' ? stored.customInstructions : '',
+    readAloud: isReadAloudMode(stored.readAloud) ? stored.readAloud : DEFAULT_SETTINGS.readAloud,
+    readAloudSpeed: isReadAloudSpeed(stored.readAloudSpeed) ? stored.readAloudSpeed : DEFAULT_SETTINGS.readAloudSpeed,
   };
 }
 

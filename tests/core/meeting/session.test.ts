@@ -578,6 +578,30 @@ describe('MeetingSession', () => {
     expect(calls[0]!.req.system).toContain('Short answers');
   });
 
+  it('does not take its own read-aloud voice for the client or the owner', async () => {
+    const reply = 'Sure, I can deliver the first version by Friday next week.';
+    session.speaking(reply, Date.now());
+    // The voice comes back through the call audio and the microphone.
+    await say('b1', 'Client', 'I can deliver the first version by Friday');
+    await say('b2', 'You', 'by Friday next week');
+    expect(session.getState().transcript).toHaveLength(0);
+    // Real speech during the voice still counts.
+    await say('b3', 'Client', 'Great, and what about the mobile app?');
+    expect(session.getState().transcript.map((l) => l.text)).toEqual(['Great, and what about the mobile app?']);
+  });
+
+  it('listens normally again a few seconds after the voice stops', async () => {
+    const reply = 'The first version will be ready by Friday.';
+    session.speaking(reply, Date.now());
+    session.speaking(null, Date.now());
+    await say('b1', 'Client', 'ready by Friday');
+    expect(session.getState().transcript).toHaveLength(0);
+    vi.advanceTimersByTime(5000);
+    session.addSpeech('client', 'ready by Friday', Date.now());
+    await settle();
+    expect(session.getState().transcript.map((l) => l.text)).toEqual(['ready by Friday']);
+  });
+
   it('notifies subscribers of every change', async () => {
     const seen: string[] = [];
     const stop = session.subscribe((s) => seen.push(s.lastClientText));

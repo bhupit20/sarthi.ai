@@ -732,6 +732,15 @@ input[type='range'] {
   color: var(--success);
 }
 
+.reply-head .reply-label {
+  flex: 1;
+}
+
+/* The speaker button while its reply is being read aloud. */
+.reading {
+  color: var(--honey-text);
+}
+
 .skeleton {
   /* Loader debounce: only appears if the wait is longer than 100ms. */
   opacity: 0;

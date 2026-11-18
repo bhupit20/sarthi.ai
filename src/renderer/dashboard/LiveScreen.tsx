@@ -120,7 +120,10 @@ export function LiveScreen({
           end: () => void controller.end(),
           copy: (text) => void navigator.clipboard?.writeText(text),
           dismissError: () => controller.dismissError(),
+          readAloud: (text) => controller.readAloud(text),
+          stopReading: () => controller.stopReading(),
         }}
+        speech={{ mode: live.readAloud ?? 'off', speaking: live.speaking ?? '' }}
       />
     </div>
   );

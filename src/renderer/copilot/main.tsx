@@ -65,7 +65,10 @@ function Copilot() {
               end: () => api.copilot.act({ type: 'end' }),
               copy: (text) => void navigator.clipboard?.writeText(text),
               dismissError: () => api.copilot.act({ type: 'dismissError' }),
+              readAloud: (text) => api.copilot.act({ type: 'readAloud', text }),
+              stopReading: () => api.copilot.act({ type: 'stopReading' }),
             }}
+            speech={{ mode: live!.readAloud ?? 'off', speaking: live!.speaking ?? '' }}
           />
         ) : state?.phase === 'ended' ? (
           <EmptyState icon="check" title="Session saved">
