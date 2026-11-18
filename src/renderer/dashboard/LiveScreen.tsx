@@ -90,7 +90,12 @@ export function LiveScreen({
       {state.phase === 'ending' && <Banner kind="info">Saving the session and writing the summary…</Banner>}
       <LiveView
         state={state}
-        status={<ListeningStatus engine={live.engine} />}
+        status={
+          <ListeningStatus
+            engine={live.engine}
+            quiet={{ quiet: live.quiet === true, onEnd: () => void controller.end(), onKeep: () => controller.keepListening() }}
+          />
+        }
         actions={{
           suggestNow: () => void controller.suggestNow(),
           refine: (kind) => controller.refine(kind),

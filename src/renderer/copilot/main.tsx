@@ -42,7 +42,17 @@ function Copilot() {
           <LiveView
             compact
             state={state}
-            status={<ListeningStatus engine={live!.engine} compact />}
+            status={
+              <ListeningStatus
+                engine={live!.engine}
+                compact
+                quiet={{
+                  quiet: live!.quiet === true,
+                  onEnd: () => api.copilot.act({ type: 'end' }),
+                  onKeep: () => api.copilot.act({ type: 'keepListening' }),
+                }}
+              />
+            }
             actions={{
               suggestNow: () => api.copilot.act({ type: 'suggestNow' }),
               refine: (kind) => api.copilot.act({ type: 'refine', kind }),

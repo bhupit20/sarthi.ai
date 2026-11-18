@@ -1,3 +1,4 @@
+import { quietAction } from '../../core/audio/watch';
 import type { RefineKind } from '../../core/meeting/prompts';
 import { MeetingSession, type SessionDeps, type SessionState } from '../../core/meeting/session';
 import type { Meeting, ReplyStyle } from '../../core/shared/types';
@@ -9,6 +10,8 @@ export interface LiveSnapshot {
   session: SessionState | null;
   engine: EngineStatus;
   clientName: string;
+  /** Nobody has spoken for a while: the call may have ended. */
+  quiet?: boolean;
 }
 
 const IDLE_ENGINE = (model: TranscriberStatus): EngineStatus => ({ call: 'off', mic: 'off', model, queued: 0 });
@@ -25,6 +28,8 @@ export class SessionController {
   private stopSession: (() => void) | null = null;
   private snapshot: LiveSnapshot;
   private listeners = new Set<(s: LiveSnapshot) => void>();
+  private lastSpeechAt = 0;
+  private quietTimer: ReturnType<typeof setInterval> | null = null;
 
   constructor(private readonly deps: SessionDeps) {
     this.transcriber = new Transcriber((model) => {
@@ -78,15 +83,45 @@ export class SessionController {
       pauseMs: Math.min(settings.pauseMs, 1200),
       listenToMic: settings.listenToMic,
       testCallAudioUrl: sarthi().test?.callAudioUrl,
-      onSpeech: (source, text, at) => session.addSpeech(source, text, at),
+      checkCallPermission: async () => (await sarthi().permissions.status()).screen === 'granted',
+      onSpeech: (source, text, at) => {
+        this.heardSpeech();
+        session.addSpeech(source, text, at);
+      },
       onStatus: (engineStatus) => {
         this.set({ engine: engineStatus });
         session.setListening(engineStatus.call === 'on' || engineStatus.mic === 'on');
       },
     });
     this.engine = engine;
+    this.heardSpeech();
+    this.stopQuietWatch();
+    this.quietTimer = setInterval(() => this.checkQuiet(), 15_000);
     sarthi().copilot.show();
     await engine.start();
+  }
+
+  private heardSpeech(): void {
+    this.lastSpeechAt = Date.now();
+    if (this.snapshot.quiet) this.set({ quiet: false });
+  }
+
+  /** Ask after a quiet spell; end and save the meeting after a long one. */
+  checkQuiet(now = Date.now()): void {
+    if (this.snapshot.session?.phase !== 'live') return;
+    const action = quietAction(now - this.lastSpeechAt);
+    if (action === 'end') void this.end();
+    else if (action === 'ask' && !this.snapshot.quiet) this.set({ quiet: true });
+  }
+
+  /** The owner says the call is still going. */
+  keepListening(): void {
+    this.heardSpeech();
+  }
+
+  private stopQuietWatch(): void {
+    if (this.quietTimer) clearInterval(this.quietTimer);
+    this.quietTimer = null;
   }
 
   /** Transcribe what was just said, then ask for replies. */
@@ -114,6 +149,8 @@ export class SessionController {
 
   async end(): Promise<void> {
     if (!this.session || !this.isLive()) return;
+    this.stopQuietWatch();
+    this.set({ quiet: false });
     await this.engine?.flush();
     this.engine?.stop();
     this.engine = null;
@@ -122,6 +159,7 @@ export class SessionController {
 
   /** Back to no session, after the summary has been shown. */
   clear(): void {
+    this.stopQuietWatch();
     this.stopSession?.();
     this.stopSession = null;
     this.session = null;

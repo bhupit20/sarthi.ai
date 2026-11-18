@@ -49,6 +49,7 @@ export function App({ services }: { services: Services }) {
       if (action.type === 'suggestNow') void controller.suggestNow();
       else if (action.type === 'refine') controller.refine(action.kind);
       else if (action.type === 'setStyle') controller.setStyle(action.style);
+      else if (action.type === 'keepListening') controller.keepListening();
       else if (action.type === 'quickType') controller.quickType(action.text);
       else if (action.type === 'end') void controller.end();
       else if (action.type === 'dismissError') controller.dismissError();

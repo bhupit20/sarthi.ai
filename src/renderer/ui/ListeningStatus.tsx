@@ -21,7 +21,14 @@ const STREAM: Record<EngineStatus['call'], { state: ChipState; text: string }> =
 };
 
 /** What SARTHI can hear right now, with a way to fix it. */
-export function ListeningStatus({ engine, compact = false }: { engine: EngineStatus; compact?: boolean }) {
+export interface QuietPrompt {
+  /** Nobody has spoken for a while. */
+  quiet: boolean;
+  onEnd(): void;
+  onKeep(): void;
+}
+
+export function ListeningStatus({ engine, compact = false, quiet }: { engine: EngineStatus; compact?: boolean; quiet?: QuietPrompt }) {
   const model = engine.model;
   const modelText =
     model.state === 'ready'
@@ -41,6 +48,19 @@ export function ListeningStatus({ engine, compact = false }: { engine: EngineSta
         <Chip label="Mic" state={STREAM[engine.mic].state} text={STREAM[engine.mic].text} />
         {!compact && <Chip label="Speech model" state={modelState} text={modelText} />}
       </div>
+      {quiet?.quiet && (
+        <Banner kind="info">
+          <span>No one has spoken for 2 minutes. Has the call ended? SARTHI ends and saves the session after 10 quiet minutes.</span>
+          <span className="row">
+            <button className="btn btn-primary" onClick={quiet.onEnd}>
+              End meeting
+            </button>
+            <button className="btn" onClick={quiet.onKeep}>
+              Still on the call
+            </button>
+          </span>
+        </Banner>
+      )}
       {engine.callError && (
         <Banner kind="warning">
           <span>{engine.callError}</span>

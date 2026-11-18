@@ -24,6 +24,7 @@ export type CopilotAction =
   | { type: 'suggestNow' }
   | { type: 'refine'; kind: RefineKind }
   | { type: 'setStyle'; style: ReplyStyle }
+  | { type: 'keepListening' }
   | { type: 'quickType'; text: string }
   | { type: 'end' }
   | { type: 'dismissError' }

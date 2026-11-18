@@ -1,4 +1,5 @@
 import { cleanTranscript } from '../../core/audio/transcript';
+import { micOnlyWarning } from '../../core/audio/watch';
 import { VoiceDetector, type Utterance } from '../../core/audio/vad';
 import type { Transcriber, TranscriberStatus } from './transcriber';
 
@@ -23,6 +24,11 @@ export interface EngineOptions {
   listenToMic: boolean;
   /** Automated tests only: play this file as the call instead of the Mac's audio. */
   testCallAudioUrl?: string;
+  /**
+   * Whether macOS allows SARTHI to record system audio. Without it macOS may
+   * still hand over a stream, but a silent one.
+   */
+  checkCallPermission?(): Promise<boolean>;
 }
 
 const RATE = 16000;
@@ -30,6 +36,8 @@ const FRAME = 320; // 20 ms at 16 kHz
 
 export const CALL_PERMISSION_HELP =
   'SARTHI cannot hear the call. In System Settings → Privacy & Security → Screen & System Audio Recording, turn SARTHI on, then press Start again.';
+export const CALL_SILENT_HELP =
+  'SARTHI hears speech only through your microphone, not from the call audio, so it cannot tell the client apart from you and will not suggest replies. Turn SARTHI on in System Settings → Privacy & Security → Screen & System Audio Recording, quit and reopen SARTHI, then press Start again. Headphones also help.';
 export const MIC_PERMISSION_HELP =
   'SARTHI cannot hear your microphone. In System Settings → Privacy & Security → Microphone, turn SARTHI on.';
 
@@ -46,6 +54,8 @@ export class ListeningEngine {
   private working = false;
   private idle: Array<() => void> = [];
   private stopped = false;
+  /** Utterances heard from each source since listening started. */
+  private heard: Record<Source, number> = { client: 0, me: 0 };
   private status: EngineStatus;
 
   constructor(private readonly options: EngineOptions) {
@@ -63,6 +73,7 @@ export class ListeningEngine {
 
   async start(): Promise<void> {
     this.stopped = false;
+    this.heard = { client: 0, me: 0 };
     void this.options.transcriber.load().catch(() => {});
     this.context = new AudioContext({ sampleRate: RATE });
     await this.context.audioWorklet.addModule(new URL('./capture.worklet.js', document.baseURI).href);
@@ -119,6 +130,10 @@ export class ListeningEngine {
         this.attach('client', this.context!.createMediaStreamSource(stream));
       }
       this.set({ call: 'on' });
+      const real = !this.options.testCallAudioUrl;
+      if (real && this.options.checkCallPermission && !(await this.options.checkCallPermission().catch(() => true))) {
+        this.set({ callError: CALL_PERMISSION_HELP });
+      }
     } catch {
       this.set({ call: 'error', callError: CALL_PERMISSION_HELP });
     }
@@ -152,9 +167,22 @@ export class ListeningEngine {
   }
 
   private enqueue(source: Source, utterance: Utterance): void {
+    this.heard[source]++;
+    this.checkCallHeard();
     this.queue.push({ source, utterance });
     this.set({ queued: this.queue.length });
     void this.work();
+  }
+
+  /**
+   * The microphone keeps hearing speech while the call audio hears nothing:
+   * the call is only reaching SARTHI through the speakers. Say so, and clear
+   * the warning once the call audio starts working.
+   */
+  private checkCallHeard(): void {
+    const warn = micOnlyWarning(this.heard, this.status.call === 'on');
+    if (warn === false && this.status.callError === CALL_SILENT_HELP) this.set({ callError: undefined });
+    else if (warn === true && !this.status.callError) this.set({ callError: CALL_SILENT_HELP });
   }
 
   private async work(): Promise<void> {
