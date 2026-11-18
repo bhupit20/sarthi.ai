@@ -94,6 +94,7 @@ export function LiveScreen({
         actions={{
           suggestNow: () => void controller.suggestNow(),
           refine: (kind) => controller.refine(kind),
+          setStyle: (style) => controller.setStyle(style),
           quickType: (text) => controller.quickType(text),
           end: () => void controller.end(),
           copy: (text) => void navigator.clipboard?.writeText(text),

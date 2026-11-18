@@ -408,6 +408,25 @@ button.tile:hover {
   border-color: var(--control-border);
 }
 
+/* ---------- Reply style ---------- */
+
+.style-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin-bottom: var(--space-2);
+}
+
+.style-row .field-label {
+  margin: 0;
+  flex: none;
+}
+
+.style-row select {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
 /* ---------- Rewrite the replies ---------- */
 
 .refine {
@@ -421,6 +440,15 @@ button.tile:hover {
   padding: 0 var(--space-3);
   font-size: var(--text-sm);
   font-weight: 500;
+}
+
+.suggested-rules {
+  margin-top: var(--space-2);
+}
+
+.suggested-rules .btn {
+  white-space: normal;
+  text-align: left;
 }
 
 .live-compact .btn-refine {

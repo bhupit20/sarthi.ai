@@ -1,5 +1,5 @@
 import type { RefineKind } from '../core/meeting/prompts';
-import type { Job, ProviderId, Settings } from '../core/shared/types';
+import type { Job, ProviderId, ReplyStyle, Settings } from '../core/shared/types';
 import type { WireError } from './wire';
 
 /** A streamed AI answer, sent from the main process to the window that asked. */
@@ -23,6 +23,7 @@ export type PublicSettings = Omit<Settings, 'keys'>;
 export type CopilotAction =
   | { type: 'suggestNow' }
   | { type: 'refine'; kind: RefineKind }
+  | { type: 'setStyle'; style: ReplyStyle }
   | { type: 'quickType'; text: string }
   | { type: 'end' }
   | { type: 'dismissError' }

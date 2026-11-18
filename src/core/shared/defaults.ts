@@ -19,6 +19,8 @@ export const DEFAULT_MODELS: Record<ProviderId, Record<Job, string>> = {
 };
 
 export const DEFAULT_SETTINGS: Settings = {
+  replyStyle: 'natural',
+  customInstructions: '',
   keys: { claude: '', openai: '', gemini: '', nvidia: '' },
   live: { provider: 'claude', model: DEFAULT_MODELS.claude.live },
   summary: { provider: 'claude', model: DEFAULT_MODELS.claude.summary },

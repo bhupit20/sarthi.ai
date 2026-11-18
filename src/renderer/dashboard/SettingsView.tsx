@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { loadPrepared, savePrepared } from '../../core/meeting/prepared';
 import { errorMessage } from '../../core/meeting/session';
+import {
+  addInstruction, INSTRUCTIONS_MAX_CHARS, isReplyStyle, REPLY_STYLES, STYLE_LABELS, SUGGESTED_INSTRUCTIONS,
+} from '../../core/meeting/styles';
 import { DEFAULT_MODELS, PAUSE_MS_MAX, PAUSE_MS_MIN } from '../../core/shared/defaults';
 import { PROVIDER_IDS, PROVIDER_NAMES, type Job, type ProviderId, type Settings } from '../../core/shared/types';
 import { loadProfile, loadSettings, saveProfile, saveSettings } from '../../core/storage/settings';
@@ -253,7 +256,57 @@ export function SettingsView({ services, controller }: { services: Services; con
             <option value="questions">Everything except small talk</option>
             <option value="everything">Everything the client says</option>
           </select>
-          <span className="field-help">Small talk is “okay”, “thanks”, “bye” and similar. ⌘⇧↵ gives replies at any time.</span>
+          <span className="field-help">
+            Small talk is “okay”, “thanks”, “bye”, “let me share my screen” and similar. ⌘⇧↵ gives replies at any time.
+          </span>
+        </div>
+        <div className="field">
+          <label className="field-label" htmlFor="reply-style-default">
+            Reply style
+          </label>
+          <select
+            id="reply-style-default"
+            value={settings.replyStyle}
+            onChange={(e) => {
+              if (isReplyStyle(e.target.value)) update({ ...settings, replyStyle: e.target.value });
+            }}
+          >
+            {REPLY_STYLES.map((style) => (
+              <option key={style} value={style}>
+                {STYLE_LABELS[style]}
+              </option>
+            ))}
+          </select>
+          <span className="field-help">Used from the next session. You can switch style during a call in the copilot.</span>
+        </div>
+        <div className="field">
+          <label className="field-label" htmlFor="custom-instructions">
+            Your rules for every reply
+          </label>
+          <textarea
+            id="custom-instructions"
+            value={settings.customInstructions}
+            maxLength={INSTRUCTIONS_MAX_CHARS}
+            placeholder="For example: Never commit to pricing without approval."
+            aria-describedby="custom-instructions-help"
+            onChange={(e) => update({ ...settings, customInstructions: e.target.value })}
+          />
+          <span className="field-help" id="custom-instructions-help">
+            SARTHI always follows these, even over the style. One rule per line. Used from the next session.
+          </span>
+          <div className="row suggested-rules" role="group" aria-label="Add a suggested rule">
+            {SUGGESTED_INSTRUCTIONS.map((rule) => (
+              <button
+                key={rule}
+                className="btn btn-refine"
+                disabled={settings.customInstructions.includes(rule)}
+                onClick={() => update({ ...settings, customInstructions: addInstruction(settings.customInstructions, rule) })}
+              >
+                <Icon name="plus" size={16} />
+                {rule}
+              </button>
+            ))}
+          </div>
         </div>
         <div className="field">
           <label className="field-label" htmlFor="pause">

@@ -397,6 +397,40 @@ describe('MeetingSession', () => {
     expect(session.getState()).toMatchObject({ lastClientText: 'Great. What about hosting?', suggestions: {}, refining: null });
   });
 
+  it('writes replies in my default style and follows my own rules', async () => {
+    settings = { ...settings, replyStyle: 'business', customInstructions: '- Never commit to pricing without approval.' };
+    await session.start(client.id, '');
+    await say('b1', 'Sarah', 'What is the total price?');
+    expect(session.getState().style).toBe('business');
+    expect(calls[0]!.req.system).toContain('Business expert');
+    expect(calls[0]!.req.system).toContain('- Never commit to pricing without approval.');
+  });
+
+  it('switching style during the call writes the replies on screen again in that style', async () => {
+    await say('b1', 'Sarah', 'When can you deliver the first version?');
+    calls[0]!.cb.onDelta('SHORT: By Friday.');
+    calls[0]!.resolve();
+    await settle();
+    session.setStyle('safe');
+    await settle();
+    expect(session.getState().style).toBe('safe');
+    expect(calls).toHaveLength(2);
+    expect(calls[1]!.req.system).toContain('Safe: all three replies stay careful');
+    expect(calls[1]!.req.user.trimEnd().endsWith('When can you deliver the first version?')).toBe(true);
+    // Quick-type uses the new style too.
+    void session.quickType('friday ok');
+    await settle();
+    expect(calls[2]!.req.system).toContain('Safe: all three replies stay careful');
+  });
+
+  it('switching style before anything was said only changes later replies', async () => {
+    session.setStyle('short');
+    await settle();
+    expect(calls).toHaveLength(0);
+    await say('b1', 'Sarah', 'When can you start?');
+    expect(calls[0]!.req.system).toContain('Short answers');
+  });
+
   it('notifies subscribers of every change', async () => {
     const seen: string[] = [];
     const stop = session.subscribe((s) => seen.push(s.lastClientText));

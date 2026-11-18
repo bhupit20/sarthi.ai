@@ -1,6 +1,6 @@
 import type { RefineKind } from '../../core/meeting/prompts';
 import { MeetingSession, type SessionDeps, type SessionState } from '../../core/meeting/session';
-import type { Meeting } from '../../core/shared/types';
+import type { Meeting, ReplyStyle } from '../../core/shared/types';
 import { ListeningEngine, type EngineStatus } from '../audio/engine';
 import { Transcriber, type TranscriberStatus } from '../audio/transcriber';
 import { sarthi } from './bridge';
@@ -98,6 +98,10 @@ export class SessionController {
 
   refine(kind: RefineKind): void {
     this.session?.refine(kind);
+  }
+
+  setStyle(style: ReplyStyle): void {
+    this.session?.setStyle(style);
   }
 
   quickType(text: string): void {

@@ -1,6 +1,7 @@
 import { LIMITS } from '../shared/defaults';
-import type { Client, Meeting, Profile, Suggestions, TranscriptLine } from '../shared/types';
+import type { Client, Meeting, Profile, ReplyStyle, Suggestions, TranscriptLine } from '../shared/types';
 import { keywordList, type PreparedAnswer } from './prepared';
+import { styleSection } from './styles';
 
 export interface Memory {
   profile: Profile;
@@ -9,6 +10,10 @@ export interface Memory {
   pastMeetings: Meeting[];
   /** Answers the owner wrote in advance for common questions. */
   prepared?: PreparedAnswer[];
+  /** How the replies should sound; natural when missing. */
+  style?: ReplyStyle;
+  /** The owner's own rules for every reply. */
+  instructions?: string;
 }
 
 /** Keep the end of the text (the newest part), starting at a line break when possible. */
@@ -79,6 +84,8 @@ How to write a reply:
 - If the client raised a concern, acknowledge it before answering. If they asked me to clarify, explain again more simply.
 - Never invent a price, a date, a deadline, a number or a promise. Use one only if it appears in the information below or in the conversation. If the reply needs a fact you do not have, leave a blank written as [___] for me to fill in, and let the SAFE reply cover me.
 - Do not commit me to new work, discounts or deadlines that I have not agreed to.
+
+${styleSection(m.style, m.instructions)}
 
 When I ask for replies, give exactly three, each on its own line, in this order and with these labels, and nothing else:
 SHORT: one sentence.

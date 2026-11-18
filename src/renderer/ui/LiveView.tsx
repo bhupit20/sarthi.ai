@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { REFINE_LABELS, type RefineKind } from '../../core/meeting/prompts';
 import type { SessionState } from '../../core/meeting/session';
-import { PROVIDER_NAMES, type Suggestions } from '../../core/shared/types';
+import { isReplyStyle, REPLY_STYLES, STYLE_LABELS } from '../../core/meeting/styles';
+import { PROVIDER_NAMES, type ReplyStyle, type Suggestions } from '../../core/shared/types';
 import { Icon } from './icons';
 import { Banner, CopyButton } from './ui';
 
@@ -9,6 +10,8 @@ export interface LiveActions {
   suggestNow(): void;
   /** Rewrite the replies on screen. */
   refine(kind: RefineKind): void;
+  /** Change how replies sound for this session. */
+  setStyle(style: ReplyStyle): void;
   quickType(rough: string): void;
   end(): void;
   copy(text: string): void;
@@ -94,6 +97,24 @@ export function LiveView({ state, actions, status, compact = false }: LiveViewPr
           {state.provider && (hasReplies || state.suggesting) && (
             <span className="section-meta">by {PROVIDER_NAMES[state.provider]}</span>
           )}
+        </div>
+        <div className="style-row">
+          <label className="field-label" htmlFor="reply-style">
+            Style
+          </label>
+          <select
+            id="reply-style"
+            value={state.style}
+            onChange={(e) => {
+              if (isReplyStyle(e.target.value)) actions.setStyle(e.target.value);
+            }}
+          >
+            {REPLY_STYLES.map((style) => (
+              <option key={style} value={style}>
+                {STYLE_LABELS[style]}
+              </option>
+            ))}
+          </select>
         </div>
         <div className="replies">
           {state.prepared && (

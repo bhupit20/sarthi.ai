@@ -6,7 +6,23 @@ export interface JobChoice {
   model: string;
 }
 
+/** How the replies should sound. "natural" is how SARTHI always wrote. */
+export type ReplyStyle =
+  | 'natural'
+  | 'professional'
+  | 'friendly'
+  | 'technical'
+  | 'business'
+  | 'sales'
+  | 'short'
+  | 'detailed'
+  | 'safe';
+
 export interface Settings {
+  /** The default style for replies; the copilot can change it for one session. */
+  replyStyle: ReplyStyle;
+  /** The owner's own rules for every reply ("Never promise a date without checking"). */
+  customInstructions: string;
   keys: Record<ProviderId, string>;
   live: JobChoice;
   summary: JobChoice;

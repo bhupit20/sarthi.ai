@@ -31,6 +31,23 @@ describe('settings', () => {
     expect((await loadSettings(kv)).fallbackOrder).toEqual(['openai', 'claude', 'gemini', 'nvidia']);
   });
 
+  it('gives settings saved before reply styles existed the natural style and no rules, keeping everything else', async () => {
+    const kv = memoryStore();
+    const { replyStyle: _s, customInstructions: _c, ...old } = DEFAULT_SETTINGS;
+    await kv.set('settings', { ...old, pauseMs: 900, keys: { nvidia: 'k' } });
+    const s = await loadSettings(kv);
+    expect(s).toMatchObject({ replyStyle: 'natural', customInstructions: '', pauseMs: 900 });
+    expect(s.keys.nvidia).toBe('k');
+  });
+
+  it('keeps a saved style and rules, and ignores an unknown style', async () => {
+    const kv = memoryStore();
+    await saveSettings(kv, { ...DEFAULT_SETTINGS, replyStyle: 'technical', customInstructions: '- Be brief.' });
+    expect(await loadSettings(kv)).toMatchObject({ replyStyle: 'technical', customInstructions: '- Be brief.' });
+    await kv.set('settings', { ...DEFAULT_SETTINGS, replyStyle: 'shouty', customInstructions: 42 });
+    expect(await loadSettings(kv)).toMatchObject({ replyStyle: 'natural', customInstructions: '' });
+  });
+
   it('listens to the microphone by default', async () => {
     expect((await loadSettings(memoryStore())).listenToMic).toBe(true);
   });

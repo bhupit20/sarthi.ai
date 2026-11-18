@@ -15,8 +15,8 @@ typecheck, build and the end-to-end test pass.
 | # | Priority | Status |
 |---|----------|--------|
 | 1 | Conversation intelligence | Done |
-| 2 | Response styles + custom instructions | Next |
-| 3 | Knowledge base (RAG) | Planned, needs a decision on document parsers |
+| 2 | Response styles + custom instructions | Done |
+| 3 | Knowledge base (RAG) | Next; needs a decision on the PDF parser |
 | 4 | Client & project memory, commitment tracker | Planned |
 | 5 | Ask about my screen | Planned |
 | 6 | Meeting intelligence, follow-up email | Planned |
@@ -97,6 +97,35 @@ Known limits:
 - Intent reading is rule-based English. It leans towards replying; Suggest
   now covers anything it misses.
 - If the owner's microphone is off, turns are split only by 20 s pauses.
+
+## Priority 2: reply styles and my own rules (done)
+
+- Nine styles (`src/core/meeting/styles.ts`): Natural conversation (default,
+  same as before), Professional, Friendly, Technical expert, Business expert,
+  Sales & negotiation, Short answers, Detailed explanation, Safe replies.
+  The SHORT / DETAILED / SAFE format never changes; the style shapes how all
+  three sound.
+- "Your rules for every reply" in Settings → Replies, with the owner's six
+  example rules as one-click buttons. Rules win over the style.
+- Both go into the stable system prompt (provider caching still works) and
+  also shape the Hindi → English translation.
+- Settings sets the default for new sessions. The "Style" picker in the
+  copilot and on the Live page changes the style for the current session and
+  writes the replies on screen again in the new style.
+- Existing settings need no migration: settings saved before this get the
+  Natural style and no rules; an unknown stored style falls back to Natural.
+
+Files: new `src/core/meeting/styles.ts`, `tests/core/meeting/styles.test.ts`;
+changed `types.ts`, `defaults.ts`, `settings.ts`, `prompts.ts`, `session.ts`,
+`controller.ts`, `api.ts`, `App.tsx`, `LiveScreen.tsx`, `copilot/main.tsx`,
+`LiveView.tsx`, `SettingsView.tsx`, `app.css`, `session.test.ts`,
+`settings.test.ts`, `scripts/e2e.mjs`.
+
+Tests run: `npm test` 18 files / 205 tests passed (12 new);
+`npm run typecheck` clean; `npm run e2e` 24/24 passed (new: add a suggested
+rule in Settings, switch style from the copilot).
+
+Known limits: a style picked in the copilot lasts for that session only.
 
 ## Plan for the next priorities
 

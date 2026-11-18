@@ -46,6 +46,7 @@ function Copilot() {
             actions={{
               suggestNow: () => api.copilot.act({ type: 'suggestNow' }),
               refine: (kind) => api.copilot.act({ type: 'refine', kind }),
+              setStyle: (style) => api.copilot.act({ type: 'setStyle', style }),
               quickType: (text) => api.copilot.act({ type: 'quickType', text }),
               end: () => api.copilot.act({ type: 'end' }),
               copy: (text) => void navigator.clipboard?.writeText(text),

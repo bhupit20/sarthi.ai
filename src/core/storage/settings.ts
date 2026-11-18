@@ -1,3 +1,4 @@
+import { isReplyStyle } from '../meeting/styles';
 import { DEFAULT_SETTINGS } from '../shared/defaults';
 import { PROVIDER_IDS, type Profile, type ProviderId, type Settings } from '../shared/types';
 import type { KeyValueStore } from './kv';
@@ -14,6 +15,8 @@ export async function loadSettings(kv: KeyValueStore): Promise<Settings> {
     live: { ...DEFAULT_SETTINGS.live, ...stored.live },
     summary: { ...DEFAULT_SETTINGS.summary, ...stored.summary },
     fallbackOrder: completeOrder(stored.fallbackOrder),
+    replyStyle: isReplyStyle(stored.replyStyle) ? stored.replyStyle : DEFAULT_SETTINGS.replyStyle,
+    customInstructions: typeof stored.customInstructions === 'string' ? stored.customInstructions : '',
   };
 }
 

@@ -2,7 +2,7 @@ import { NoApiKeyError, ProviderError, isAbort } from '../ai/providers';
 import type { runJob } from '../ai/run';
 import { PROVIDER_NAMES } from '../shared/types';
 import { isEcho } from '../audio/echo';
-import type { Meeting, Profile, ProviderId, Settings, Suggestions, TranscriptLine } from '../shared/types';
+import type { Meeting, Profile, ProviderId, ReplyStyle, Settings, Suggestions, TranscriptLine } from '../shared/types';
 import { newId, type Db } from '../storage/db';
 import { analyseIntent, intentGuidance, intentLabels } from './intent';
 import { matchPrepared, type PreparedAnswer } from './prepared';
@@ -35,6 +35,8 @@ export interface SessionState {
   intent: string[];
   /** Set while the replies on screen are being rewritten. */
   refining: RefineKind | null;
+  /** How replies sound in this session. */
+  style: ReplyStyle;
 }
 
 export interface SessionDeps {
@@ -103,6 +105,7 @@ const INITIAL: SessionState = {
   skipped: null,
   intent: [],
   refining: null,
+  style: 'natural',
 };
 
 /** What the replies on screen answer, kept so they can be rewritten. */
@@ -128,6 +131,7 @@ export class MeetingSession {
   /** The newest thing the client said, whether or not it got replies. */
   private latestClientText = '';
   private target: ReplyTarget | null = null;
+  private memory: Memory | null = null;
   /** The client words the last automatic request answered, so the same words are not answered twice. */
   private lastAsked = '';
 
@@ -162,7 +166,9 @@ export class MeetingSession {
   }
 
   private async begin(meeting: Meeting): Promise<void> {
-    const [memory, settings] = await Promise.all([loadMemory(this.deps, meeting), this.deps.getSettings()]);
+    const [loaded, settings] = await Promise.all([loadMemory(this.deps, meeting), this.deps.getSettings()]);
+    const memory: Memory = { ...loaded, style: settings.replyStyle, instructions: settings.customInstructions };
+    this.memory = memory;
     this.meeting = meeting;
     this.system = buildSystem(memory);
     this.prepared = memory.prepared ?? [];
@@ -179,7 +185,21 @@ export class MeetingSession {
       lineCount: meeting.transcript.length,
       lastClientText: lastClient?.text ?? '',
       meeting,
+      style: memory.style ?? 'natural',
     });
+  }
+
+  /**
+   * Change how replies sound for the rest of this session. Replies already
+   * on screen are written again in the new style.
+   */
+  setStyle(style: ReplyStyle): void {
+    if (!this.memory || this.state.phase !== 'live' || style === this.state.style) return;
+    this.memory = { ...this.memory, style };
+    this.system = buildSystem(this.memory);
+    this.set({ style });
+    const { short, detailed, safe } = this.state.suggestions;
+    if (this.target && (short || detailed || safe || this.state.suggesting)) this.suggest();
   }
 
   setListening(listening: boolean): void {

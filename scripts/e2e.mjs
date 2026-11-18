@@ -97,6 +97,11 @@ try {
   check((await dash.getByLabel('Live replies provider').inputValue()) === 'nvidia', 'the first key is used for live replies');
   await dash.getByLabel(/Listen to my microphone/).uncheck();
   await dash.getByLabel('About me').fill('I build Shopify stores. A standard store is $900.');
+  await dash.getByRole('button', { name: 'Never commit to pricing without approval.' }).click();
+  check(
+    (await dash.getByLabel('Your rules for every reply').inputValue()).includes('Never commit to pricing without approval.'),
+    'a suggested rule can be added to my rules',
+  );
   await sizeWindow('dashboard', 1280, 820);
   await shot('settings-1280');
   check(await fits(dash), 'Settings fits 1280px');
@@ -128,6 +133,9 @@ try {
   await copilot.getByRole('button', { name: 'Shorter' }).waitFor();
   await copilot.getByText('Sure, I can have it ready by Friday.').waitFor();
   check(true, 'replies can be rewritten (Shorter) from the copilot');
+  await copilot.getByLabel('Style', { exact: true }).selectOption('professional');
+  await copilot.getByText('Sure, I can have it ready by Friday.').waitFor();
+  check((await dash.getByLabel('Style', { exact: true }).inputValue()) === 'professional', 'the reply style can be switched from the copilot');
   await copilot.getByLabel('Your answer in Hindi or English').fill('हाँ, शुक्रवार तक दे दूंगा');
   await copilot.getByLabel('Your answer in Hindi or English').press('Enter');
   await copilot.getByText('We can deliver it by Friday, with two free revisions.').waitFor();
