@@ -20,7 +20,7 @@ typecheck, build and the end-to-end test pass.
 | 4 | Client & project memory, commitment tracker | Done |
 | 5 | Ask about my screen | Done (NVIDIA picture model not yet tried with the owner's key) |
 | 6 | Meeting intelligence, follow-up email | Done |
-| 7 | Advanced features | Next |
+| 7 | Advanced features | Call detection, coaching, Hindi meaning done; read-aloud and analytics not started |
 
 ## Priority 1: conversation intelligence (done)
 
@@ -347,6 +347,43 @@ Known limits:
 
 - The email has no recipient: client email addresses are not stored yet.
 - Promises have no calendar dates, so no reminders.
+
+## Priority 7: advanced features (three of five done)
+
+Order chosen with the owner: call detection, coaching, Hindi; read-aloud
+(TTS) and analytics are not started.
+
+- **Call detection** (`src/core/audio/calls.ts`, `src/main/calls.ts`): every
+  8 s, window titles (only with Screen Recording) and process names on this
+  Mac. Google Meet ("Meet - abc-defg-hij", picks the client from a Meet code
+  seen before and remembers new ones), Zoom ("Zoom Meeting", or its
+  in-meeting `CptHost` helper without permission), Teams ("… meeting/call |
+  Microsoft Teams"), Webex. A call ends after two looks in a row without it.
+  Call starts with no session: Mac notification and Home banner; listening is
+  never started automatically. Call ends during a session: copilot and Live
+  page ask "Your Zoom call has ended. End and save the session?"; it ends on
+  its own after 2 minutes. Setting "Notice when a call starts or ends" (on).
+- **Coaching** (`src/core/meeting/coaching.ts`, `CoachingCard.tsx`): talk
+  share, filler words per 100, answers over 90 words, questions asked, with
+  tips. Counted from the transcript, no AI call. After the call and on each
+  past meeting. Needs the microphone on.
+- **Hindi meaning**: an optional `HINDI:` line in the same reply request,
+  after the three replies (so they are not slowed). Shown under "Client said".
+  Switch in the copilot, default in Settings → Replies (off). Rewrites keep
+  it.
+
+Tests run: `npm test` 30 files / 279 tests passed; `npm run typecheck`
+clean; `npm run e2e` 44/44 (new: a Zoom call offered on Home, its end
+noticed during the session and the session ended from the prompt, coaching
+note without the microphone, Hindi meaning in the copilot).
+
+Known limits:
+
+- Call detection needs the call app's window title: Meet in a background
+  browser tab is not seen, and app updates may change titles.
+- Coaching has no speaking pace yet (utterance lengths are not stored).
+- The Hindi meaning is produced by the live model; small models may write
+  weaker Hindi.
 
 ## Plan for the next priorities
 
