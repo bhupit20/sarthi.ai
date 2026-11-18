@@ -16,7 +16,7 @@ typecheck, build and the end-to-end test pass.
 |---|----------|--------|
 | 1 | Conversation intelligence | Done |
 | 2 | Response styles + custom instructions | Done |
-| 3 | Knowledge base (RAG) | Next; needs a decision on the PDF parser |
+| 3 | Knowledge base (RAG) | Next; needs a decision on the PDF parser (reply speed work done first) |
 | 4 | Client & project memory, commitment tracker | Planned |
 | 5 | Ask about my screen | Planned |
 | 6 | Meeting intelligence, follow-up email | Planned |
@@ -144,6 +144,30 @@ Known limits: a style picked in the copilot lasts for that session only.
   Desktop: `npx electron-builder --mac --arm64 -c.directories.output="$HOME/sarthi-release"`).
 
 Tests: `npm test` 211 passed; `npm run e2e` 24/24.
+
+## Faster replies (2026-11-18)
+
+The owner found replies slow. Live replies already used NVIDIA Lightning (the
+fastest model) and the short reply already streamed. The rest of the path was
+slow:
+
+- AI requests now go through Electron's `net.fetch` (Chromium network stack:
+  connections and HTTP/2 stay open between replies) instead of Node's fetch,
+  which closes idle connections after 4 s and paid a TCP + TLS handshake on
+  almost every reply.
+- `ai.warm` opens the connection to the provider that will answer
+  (`session.preconnect`) when listening starts and whenever the client starts
+  or stops speaking, so the handshake overlaps the client's words and Whisper.
+- Whisper runs once on a second of silence while loading, so the GPU setup
+  does not slow the client's first sentence.
+- Default "Wait after the client stops" is 0.8 s instead of 1.2 s. Saved
+  settings are not changed; the owner's is still 1.2 s until moved in
+  Settings → Replies. Turn logic joins split sentences.
+- The copilot shows the time from the client stopping to the first reply
+  ("by NVIDIA · in 1.4 s"), to measure real calls.
+
+Tests: `npm test` 216 passed; `npm run e2e` 24/24 (the JFK clip now arrives
+as three lines at 0.8 s; the text check matches the stable part).
 
 ## Plan for the next priorities
 
