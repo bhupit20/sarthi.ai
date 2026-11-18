@@ -134,3 +134,28 @@ describe.each(['claude', 'openai', 'gemini', 'nvidia'] as const)('%s errors', (i
     expect(error.message).not.toContain(KEY);
   });
 });
+
+describe('pictures', () => {
+  const IMG = 'data:image/jpeg;base64,QUJD';
+  const withImage = req({ images: [IMG] });
+
+  it('sends a picture to Claude as a base64 image block before the text', async () => {
+    const { call } = await run('claude', claudeStream(['ok']), withImage);
+    expect(call.body.messages).toEqual([
+      { role: 'user', content: [{ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: 'QUJD' } }, { type: 'text', text: 'USER TEXT' }] },
+    ]);
+  });
+
+  it.each(['openai', 'nvidia'] as const)('sends a picture to %s as an image_url part', async (id) => {
+    const { call } = await run(id, openaiStream(['ok']), withImage);
+    expect(call.body.messages[1]).toEqual({
+      role: 'user',
+      content: [{ type: 'text', text: 'USER TEXT' }, { type: 'image_url', image_url: { url: IMG } }],
+    });
+  });
+
+  it('sends a picture to Gemini as inline data', async () => {
+    const { call } = await run('gemini', geminiStream(['ok']), withImage);
+    expect(call.body.contents[0].parts).toEqual([{ text: 'USER TEXT' }, { inline_data: { mime_type: 'image/jpeg', data: 'QUJD' } }]);
+  });
+});

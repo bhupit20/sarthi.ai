@@ -18,8 +18,8 @@ typecheck, build and the end-to-end test pass.
 | 2 | Response styles + custom instructions | Done |
 | 3 | Knowledge base (RAG) | Done |
 | 4 | Client & project memory, commitment tracker | Done |
-| 5 | Ask about my screen | Next |
-| 6 | Meeting intelligence, follow-up email | Planned |
+| 5 | Ask about my screen | Done (NVIDIA picture model not yet tried with the owner's key) |
+| 6 | Meeting intelligence, follow-up email | Next |
 | 7 | Advanced features | Later |
 
 ## Priority 1: conversation intelligence (done)
@@ -268,6 +268,51 @@ Known limits:
 - Proposal quality depends on the summary model; a promise said vaguely may
   be missed (a missed proposal is preferred to a wrong one).
 - No list of open commitments across all clients yet (fits Priority 6).
+
+## Priority 5: ask about my screen (done)
+
+- **"Ask about my screen"** in the copilot and on the Live page
+  (`src/renderer/ui/ScreenAsk.tsx`). Never automatic: the owner presses the
+  button, the main process takes **one** screenshot of the display the mouse
+  is on (the copilot is hidden for 250 ms so it is not in the picture), the
+  owner sees it with a question box, and only **Send** passes it on. Cancel
+  discards it. The picture is never saved (not in the meeting, not in the
+  published session state).
+- Capture (`captureScreen` in `src/main/index.ts`): needs Screen & System
+  Audio Recording (same permission as call audio); a clear message otherwise.
+  JPEG, at most 1920 px wide.
+- **New AI job "Screen questions"** (`Job = 'screen'`), with its own provider
+  and model in Settings and a **Test with a picture** button (sends a 64×64
+  test image). Default models: Claude Haiku 5.5, GPT-5 mini, Gemini Flash,
+  NVIDIA `nvidia/nemotron-3.5-super-vl-120b-a12b` (in NVIDIA's public model
+  list; `google/gemma-4-31b-it` also reads pictures). Settings saved before
+  this use the live provider's picture model (no migration step).
+- All four providers send pictures in their own format (Claude image block,
+  OpenAI/NVIDIA `image_url`, Gemini `inline_data`). The main process accepts
+  only JPEG/PNG data URLs, at most 2, at most 8 MB.
+- The question goes with the call's context and the client memory. The answer
+  is for the owner (what is on screen, at most four sentences, "say only what
+  you can see"), plus an optional "Say this" line to read to the client.
+
+Files: new `src/renderer/ui/ScreenAsk.tsx`, `tests/renderer/screen.test.tsx`;
+changed `types.ts`, `defaults.ts`, `settings.ts`, `ai/types.ts`, `run.ts`,
+`claude.ts`, `openai.ts`, `gemini.ts`, `prompts.ts`, `session.ts`,
+`api.ts`, preload, `main/index.ts`, `main/ai.ts`, `bridge.ts`,
+`controller.ts`, `App.tsx`, `LiveScreen.tsx`, `copilot/main.tsx`,
+`LiveView.tsx`, `SettingsView.tsx`, `app.css`, `scripts/e2e.mjs` and tests.
+
+Tests run: `npm test` 26 files / 261 tests passed (three runs; one timing
+wait in the documents page test fixed); `npm run typecheck` clean;
+`npm run e2e` all checks passed (new: test a picture model in Settings,
+screenshot shown before sending, answer in the copilot and on the Live
+page). The real capture and a real picture model are not covered by
+automated tests (the test run has no screen permission and no real key).
+
+Known limits:
+
+- One screen at a time: the display the mouse is on.
+- Small text on a large or very high resolution screen may be hard for the
+  model to read after the picture is reduced to 1920 px wide.
 
 ## Plan for the next priorities
 

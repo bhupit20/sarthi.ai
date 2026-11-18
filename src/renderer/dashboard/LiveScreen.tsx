@@ -110,6 +110,8 @@ export function LiveScreen({
           suggestNow: () => void controller.suggestNow(),
           refine: (kind) => controller.refine(kind),
           setStyle: (style) => controller.setStyle(style),
+          askScreen: (image, question) => controller.askScreen(image, question),
+          dismissScreen: () => controller.dismissScreen(),
           quickType: (text) => controller.quickType(text),
           end: () => void controller.end(),
           copy: (text) => void navigator.clipboard?.writeText(text),

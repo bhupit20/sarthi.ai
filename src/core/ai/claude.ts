@@ -1,5 +1,5 @@
 import Anthropic from '@anthropic-ai/sdk';
-import { ProviderError, isAbort, scrub, type Provider } from './types';
+import { ProviderError, dataUrlParts, isAbort, scrub, type Provider } from './types';
 
 export const claude: Provider = {
   id: 'claude',
@@ -27,7 +27,20 @@ export const claude: Provider = {
           model: req.model,
           max_tokens: req.maxTokens,
           system: [{ type: 'text', text: req.system, cache_control: { type: 'ephemeral' } }],
-          messages: [{ role: 'user', content: req.user }],
+          messages: [
+            {
+              role: 'user',
+              content: req.images?.length
+                ? [
+                    ...req.images.map((url) => {
+                      const { mediaType, data } = dataUrlParts(url);
+                      return { type: 'image' as const, source: { type: 'base64' as const, media_type: mediaType as 'image/jpeg', data } };
+                    }),
+                    { type: 'text' as const, text: req.user },
+                  ]
+                : req.user,
+            },
+          ],
           ...speed,
         },
         { signal: req.signal },

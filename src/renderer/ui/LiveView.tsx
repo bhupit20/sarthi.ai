@@ -3,6 +3,7 @@ import { REFINE_LABELS, type RefineKind } from '../../core/meeting/prompts';
 import type { SessionState } from '../../core/meeting/session';
 import { isReplyStyle, REPLY_STYLES, STYLE_LABELS } from '../../core/meeting/styles';
 import { PROVIDER_NAMES, type ReplyStyle, type Suggestions } from '../../core/shared/types';
+import { ScreenAsk } from './ScreenAsk';
 import { Icon } from './icons';
 import { Banner, CopyButton } from './ui';
 
@@ -13,6 +14,9 @@ export interface LiveActions {
   /** Change how replies sound for this session. */
   setStyle(style: ReplyStyle): void;
   quickType(rough: string): void;
+  /** Ask about a screenshot the owner has looked at and chosen to send. */
+  askScreen(image: string, question: string): void;
+  dismissScreen(): void;
   end(): void;
   copy(text: string): void;
   dismissError(): void;
@@ -168,6 +172,8 @@ export function LiveView({ state, actions, status, compact = false }: LiveViewPr
           </div>
         )}
       </section>
+
+      <ScreenAsk state={state} askScreen={actions.askScreen} dismissScreen={actions.dismissScreen} copy={actions.copy} />
 
       <section className="composer">
         <h2 className="section-label" id="own-answer">

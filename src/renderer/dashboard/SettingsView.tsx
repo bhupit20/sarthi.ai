@@ -29,6 +29,11 @@ const SECTIONS = [
 const JOBS: Array<{ job: Job; label: string; hint: string }> = [
   { job: 'live', label: 'Live replies', hint: 'Used during the call. Pick a fast model.' },
   { job: 'summary', label: 'Summary', hint: 'Used once after each session. Can be a stronger model.' },
+  {
+    job: 'screen',
+    label: 'Screen questions',
+    hint: 'Used only when you press “Ask about my screen”. Needs a model that can read pictures.',
+  },
 ];
 
 const PERMISSION_TEXT: Record<string, string> = {
@@ -48,6 +53,7 @@ export function SettingsView({ services, controller }: { services: Services; con
   const [drafts, setDrafts] = useState<Partial<Record<ProviderId, string>>>({});
   const [keyStatus, setKeyStatus] = useState<Partial<Record<ProviderId, string>>>({});
   const [models, setModels] = useState<Partial<Record<Job, string[]>>>({});
+  const [screenTest, setScreenTest] = useState<string | null>(null);
   const [permissions, setPermissions] = useState<PermissionStatus | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
@@ -94,7 +100,7 @@ export function SettingsView({ services, controller }: { services: Services; con
     setKeyStatus((s) => ({ ...s, [id]: 'Saved in your Keychain.' }));
     // The first key is used for both jobs, so one key is enough to start.
     let next = settings;
-    for (const job of ['live', 'summary'] as const) {
+    for (const job of ['live', 'summary', 'screen'] as const) {
       // A job whose provider had no key moves to the provider just added.
       if (!hasKey[next[job].provider]) {
         next = { ...next, [job]: { provider: id, model: DEFAULT_MODELS[id][job] } };
@@ -115,6 +121,12 @@ export function SettingsView({ services, controller }: { services: Services; con
     const model = settings.live.provider === id ? settings.live.model : DEFAULT_MODELS[id].live;
     const failure = await sarthi().ai.test(id, model);
     setKeyStatus((s) => ({ ...s, [id]: failure ? errorMessage(fromWire(failure)) || fromWire(failure).message : 'Works' }));
+  };
+
+  const testScreenModel = async () => {
+    setScreenTest('Testing…');
+    const failure = await sarthi().ai.test(settings.screen.provider, settings.screen.model, true);
+    setScreenTest(failure ? errorMessage(fromWire(failure)) || fromWire(failure).message : 'Works: this model can read pictures.');
   };
 
   const loadModels = async (job: Job) => {
@@ -339,6 +351,7 @@ export function SettingsView({ services, controller }: { services: Services; con
                 onChange={(e) => {
                   const provider = e.target.value as ProviderId;
                   setModels({ ...models, [job]: undefined });
+                  if (job === 'screen') setScreenTest(null);
                   update({ ...settings, [job]: { provider, model: DEFAULT_MODELS[provider][job] } });
                 }}
               >
@@ -373,6 +386,18 @@ export function SettingsView({ services, controller }: { services: Services; con
                 ))}
               </datalist>
             </div>
+            {job === 'screen' && (
+              <div className="row">
+                <button className="btn" onClick={() => void testScreenModel()} disabled={!hasKey[settings.screen.provider]}>
+                  Test with a picture
+                </button>
+                {screenTest && (
+                  <span className="field-help" role="status">
+                    {screenTest}
+                  </span>
+                )}
+              </div>
+            )}
           </div>
         ))}
       </section>

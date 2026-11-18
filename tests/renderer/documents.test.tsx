@@ -45,7 +45,8 @@ describe('DocumentsView', () => {
     add('Pricing.pdf', 'Scan.pdf');
     expect(await screen.findByText('1 document added for all clients.')).toBeTruthy();
     expect(screen.getByText(/Scan.pdf has no text SARTHI can read/)).toBeTruthy();
-    expect(screen.getByText('Pricing.pdf')).toBeTruthy();
+    // The list reloads just after the note appears.
+    expect(await screen.findByText('Pricing.pdf')).toBeTruthy();
     expect(screen.getByText(/PDF · 1 passage · added/)).toBeTruthy();
 
     fireEvent.change(screen.getByLabelText('Client question'), { target: { value: 'How much is a custom theme?' } });

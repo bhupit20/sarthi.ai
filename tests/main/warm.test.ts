@@ -22,3 +22,15 @@ describe('AiService.warm', () => {
     expect(opened).toEqual([]);
   });
 });
+
+import { safeImages } from '../../src/main/ai';
+
+describe('safeImages', () => {
+  it('keeps at most two well-formed JPEG or PNG data URLs', () => {
+    const ok = 'data:image/jpeg;base64,QUJD';
+    expect(safeImages([ok, 'data:image/png;base64,QQ==', ok])).toEqual([ok, 'data:image/png;base64,QQ==']);
+    expect(safeImages(['https://example.com/a.jpg', 'data:text/html;base64,PGI+', 'data:image/jpeg;base64,<script>', 42])).toBeUndefined();
+    expect(safeImages(undefined)).toBeUndefined();
+    expect(safeImages([`data:image/jpeg;base64,${'A'.repeat(9 * 1024 * 1024)}`])).toBeUndefined();
+  });
+});

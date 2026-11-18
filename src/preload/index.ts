@@ -19,8 +19,11 @@ const api: SarthiApi = {
     cancel: (id) => ipcRenderer.send(CHANNELS.aiCancel, id),
     warm: (job, settings) => ipcRenderer.send(CHANNELS.aiWarm, job, settings),
     onEvent: (listener) => listen(CHANNELS.aiEvent, listener),
-    test: (provider, model) => ipcRenderer.invoke(CHANNELS.aiTest, provider, model),
+    test: (provider, model, withImage) => ipcRenderer.invoke(CHANNELS.aiTest, provider, model, withImage),
     models: (provider) => ipcRenderer.invoke(CHANNELS.aiModels, provider),
+  },
+  screen: {
+    capture: () => ipcRenderer.invoke(CHANNELS.screenCapture),
   },
   docs: {
     extractText: (name, data) => ipcRenderer.invoke(CHANNELS.docsExtract, name, data),

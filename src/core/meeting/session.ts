@@ -10,7 +10,7 @@ import { LIMITS } from '../shared/defaults';
 import { analyseIntent, intentGuidance, intentLabels } from './intent';
 import { matchPrepared, type PreparedAnswer } from './prepared';
 import {
-  buildQuickTypeUser, buildSuggestUser, buildSummaryPrompt, buildSystem, parseSuggestions, splitSummary,
+  buildQuickTypeUser, buildScreenUser, buildSuggestUser, buildSummaryPrompt, buildSystem, parseSuggestions, splitScreenAnswer, splitSummary,
   type Memory, type RefineKind,
 } from './prompts';
 import { latestClientTurn } from './turns';
@@ -47,6 +47,8 @@ export interface SessionState {
   replyMs: number | null;
   /** Documents whose passages were sent with the current replies. */
   sources: string[];
+  /** The latest question about a screenshot. The picture itself is never kept. */
+  screen: { question: string; answer: string; say: string; busy: boolean } | null;
 }
 
 export interface SessionDeps {
@@ -58,7 +60,7 @@ export interface SessionDeps {
   now(): number;
 }
 
-const MAX_TOKENS = { suggest: 1024, quickType: 1024, summary: 4096 };
+const MAX_TOKENS = { suggest: 1024, quickType: 1024, summary: 4096, screen: 700 };
 
 export function errorMessage(error: unknown): string {
   if (isAbort(error)) return '';
@@ -122,6 +124,7 @@ const INITIAL: SessionState = {
   style: 'natural',
   replyMs: null,
   sources: [],
+  screen: null,
 };
 
 /** What the replies on screen answer, kept so they can be rewritten. */
@@ -144,6 +147,7 @@ export class MeetingSession {
   private suggestSeq = 0;
   private suggestAbort: AbortController | null = null;
   private quickAbort: AbortController | null = null;
+  private screenAbort: AbortController | null = null;
   private saving: Promise<void> = Promise.resolve();
   private prepared: PreparedAnswer[] = [];
   private replyToEverything = false;
@@ -432,6 +436,47 @@ export class MeetingSession {
     }
   }
 
+  /**
+   * Ask about a screenshot the owner chose to send. The picture goes to the
+   * screen-question provider with this call's context, and is not stored.
+   */
+  async askScreen(image: string, question: string): Promise<void> {
+    if (this.state.phase !== 'live' || !image) return;
+    this.screenAbort?.abort();
+    const abort = new AbortController();
+    this.screenAbort = abort;
+    const current = () => this.screenAbort === abort;
+    const q = question.trim() || 'What should I say about this?';
+    this.set({ screen: { question: q, answer: '', say: '', busy: true }, error: null });
+    let text = '';
+    try {
+      const settings = await this.deps.getSettings();
+      await this.deps.run(
+        'screen',
+        { system: this.system, user: buildScreenUser(this.state.transcript, q), images: [image], maxTokens: MAX_TOKENS.screen, signal: abort.signal },
+        settings,
+        {
+          onDelta: (t) => {
+            if (!current()) return;
+            text += t;
+            this.set({ screen: { question: q, ...splitScreenAnswer(text), busy: true } });
+          },
+          onProvider: () => {},
+        },
+      );
+      if (current()) this.set({ screen: { question: q, ...splitScreenAnswer(text), busy: false } });
+    } catch (error) {
+      if (!current()) return;
+      this.set({ screen: { question: q, ...splitScreenAnswer(text), busy: false }, error: errorMessage(error) || null });
+    }
+  }
+
+  dismissScreen(): void {
+    this.screenAbort?.abort();
+    this.screenAbort = null;
+    this.set({ screen: null });
+  }
+
   /** Save the transcript, then write the summary. Always resolves once the transcript is safe. */
   async end(): Promise<Meeting> {
     if (!this.meeting) throw new Error('No meeting is running.');
@@ -440,6 +485,7 @@ export class MeetingSession {
     this.suggestSeq++;
     this.suggestAbort?.abort();
     this.quickAbort?.abort();
+    this.screenAbort?.abort();
 
     this.meeting = { ...this.meeting, endedAt: this.deps.now() };
     this.saveDraft();

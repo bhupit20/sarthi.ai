@@ -25,7 +25,7 @@ export interface RunDeps {
   fetchFn?: typeof fetch;
 }
 
-export type JobRequest = Pick<ChatRequest, 'system' | 'user' | 'maxTokens' | 'signal'>;
+export type JobRequest = Pick<ChatRequest, 'system' | 'user' | 'images' | 'maxTokens' | 'signal'>;
 
 /**
  * Run a request on the chosen provider. If it fails, stays silent too long,
@@ -59,7 +59,7 @@ export async function runJob(job: Job, req: JobRequest, s: Settings, cb: RunCall
     cb.onProvider(id);
     try {
       await providers[id].stream(
-        { ...req, model: modelFor(id, job, s), fast: job === 'live', signal: attempt.signal },
+        { ...req, model: modelFor(id, job, s), fast: job !== 'summary', signal: attempt.signal },
         s.keys[id].trim(),
         (text) => {
           if (!answered) {

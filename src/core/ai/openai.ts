@@ -28,7 +28,12 @@ function compatible({ id, baseUrl, maxTokensField, extraBody = {} }: CompatibleO
             [maxTokensField]: req.maxTokens,
             messages: [
               { role: 'system', content: req.system },
-              { role: 'user', content: req.user },
+              {
+                role: 'user',
+                content: req.images?.length
+                  ? [{ type: 'text', text: req.user }, ...req.images.map((url) => ({ type: 'image_url', image_url: { url } }))]
+                  : req.user,
+              },
             ],
             ...extraBody,
           }),

@@ -562,3 +562,26 @@ button.tile:hover {
   grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
   gap: var(--space-3) var(--space-4);
 }
+
+/* Ask about my screen */
+.screen-ask .section-head {
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.screen-preview img {
+  display: block;
+  width: 100%;
+  max-height: 240px;
+  object-fit: contain;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--inset);
+}
+.screen-answer {
+  white-space: pre-wrap;
+}
+.screen-say {
+  margin-top: var(--space-3);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--border);
+}

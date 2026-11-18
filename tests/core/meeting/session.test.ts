@@ -264,6 +264,23 @@ describe('MeetingSession', () => {
     expect(system).not.toContain('Set up the domain');
   });
 
+  it('asks about a screenshot with the screen job and keeps no picture', async () => {
+    await say('b1', 'Sarah', 'Can you see the checkout error?');
+    void session.askScreen('data:image/jpeg;base64,QUJD', 'What is this error?');
+    await settle();
+    const call = calls.find((c) => c.job === 'screen')!;
+    expect(call.req.images).toEqual(['data:image/jpeg;base64,QUJD']);
+    expect(call.req.user).toContain('My question: What is this error?');
+    expect(call.req.system).toContain('Acme Co');
+    call.cb.onDelta('A 404 on checkout.\nSAY: I see it, I will fix it today.');
+    call.resolve();
+    await settle();
+    expect(session.getState().screen).toEqual({ question: 'What is this error?', answer: 'A 404 on checkout.', say: 'I see it, I will fix it today.', busy: false });
+    expect(JSON.stringify(session.getState())).not.toContain('QUJD');
+    session.dismissScreen();
+    expect(session.getState().screen).toBeNull();
+  });
+
   it('still finishes and keeps the transcript when the summary fails', async () => {
     await say('b1', 'Sarah', 'We need the first version by Friday.');
     const ending = session.end();

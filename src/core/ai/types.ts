@@ -4,6 +4,8 @@ export interface ChatRequest {
   /** Stable instructions and memory. Sent in a form the provider can cache. */
   system: string;
   user: string;
+  /** Pictures for the user message, as data URLs (image/jpeg or image/png). */
+  images?: string[];
   model: string;
   maxTokens: number;
   /** True for live replies: prefer the quickest answer the model can give. */
@@ -37,6 +39,13 @@ export class NoApiKeyError extends Error {
 export function isAbort(error: unknown): boolean {
   const name = (error as { name?: string } | null)?.name;
   return name === 'AbortError' || name === 'APIUserAbortError';
+}
+
+/** Split a data URL into its media type and base64 data. */
+export function dataUrlParts(url: string): { mediaType: string; data: string } {
+  const match = /^data:(image\/(?:jpeg|png|webp|gif));base64,(.+)$/s.exec(url);
+  if (!match) throw new Error('Not an image data URL');
+  return { mediaType: match[1]!, data: match[2]! };
 }
 
 /** Never let a key travel inside an error message. */

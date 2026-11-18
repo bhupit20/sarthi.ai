@@ -44,6 +44,6 @@ export const remoteRun: typeof runJob = (job, req, settings, cb) => {
       reject(new DOMException('Cancelled', 'AbortError'));
     });
     const { keys: _keys, ...publicSettings } = settings;
-    api.ai.start(id, job, { system: req.system, user: req.user, maxTokens: req.maxTokens }, publicSettings);
+    api.ai.start(id, job, { system: req.system, user: req.user, maxTokens: req.maxTokens, ...(req.images?.length ? { images: req.images } : {}) }, publicSettings);
   });
 };

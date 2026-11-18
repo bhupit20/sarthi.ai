@@ -10,12 +10,14 @@ import type { Job, ProviderId, Settings } from './types';
  * environment, so they are long-lived IDs/aliases; use "Test" in Settings.
  */
 export const DEFAULT_MODELS: Record<ProviderId, Record<Job, string>> = {
-  claude: { live: 'claude-haiku-5-5', summary: 'claude-opus-5-5' },
-  openai: { live: 'gpt-5-nano', summary: 'gpt-5-mini' },
-  gemini: { live: 'gemini-flash-latest', summary: 'gemini-flash-latest' },
+  claude: { live: 'claude-haiku-5-5', summary: 'claude-opus-5-5', screen: 'claude-haiku-5-5' },
+  openai: { live: 'gpt-5-nano', summary: 'gpt-5-mini', screen: 'gpt-5-mini' },
+  gemini: { live: 'gemini-flash-latest', summary: 'gemini-flash-latest', screen: 'gemini-flash-latest' },
   // Tested with a real key on 2026-11-17: Lightning answered in about 0.25 s with
   // thinking off; Gemma 4 wrote the best English but can take seconds to start.
-  nvidia: { live: 'nvidia/nemotron-3.5-lightning-30b-a3b', summary: 'google/gemma-4-31b-it' },
+  // Screen questions need a model that reads images. Both NVIDIA ones are in the
+  // public model list (checked 2026-11-18); not yet tried with the owner's key.
+  nvidia: { live: 'nvidia/nemotron-3.5-lightning-30b-a3b', summary: 'google/gemma-4-31b-it', screen: 'nvidia/nemotron-3.5-super-vl-120b-a12b' },
 };
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -24,6 +26,7 @@ export const DEFAULT_SETTINGS: Settings = {
   keys: { claude: '', openai: '', gemini: '', nvidia: '' },
   live: { provider: 'claude', model: DEFAULT_MODELS.claude.live },
   summary: { provider: 'claude', model: DEFAULT_MODELS.claude.summary },
+  screen: { provider: 'claude', model: DEFAULT_MODELS.claude.screen },
   fallbackOrder: ['claude', 'gemini', 'openai', 'nvidia'],
   pauseMs: 800,
   myMeetName: '',

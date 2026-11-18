@@ -142,6 +142,14 @@ export class SessionController {
     this.session?.refine(kind);
   }
 
+  askScreen(image: string, question: string): void {
+    void this.session?.askScreen(image, question);
+  }
+
+  dismissScreen(): void {
+    this.session?.dismissScreen();
+  }
+
   setStyle(style: ReplyStyle): void {
     this.session?.setStyle(style);
   }

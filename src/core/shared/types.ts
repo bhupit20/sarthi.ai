@@ -1,5 +1,6 @@
 export type ProviderId = 'claude' | 'openai' | 'gemini' | 'nvidia';
-export type Job = 'live' | 'summary';
+/** live: replies during the call. summary: after it. screen: questions about a screenshot (needs a model that reads images). */
+export type Job = 'live' | 'summary' | 'screen';
 
 export interface JobChoice {
   provider: ProviderId;
@@ -26,6 +27,8 @@ export interface Settings {
   keys: Record<ProviderId, string>;
   live: JobChoice;
   summary: JobChoice;
+  /** Questions about a screenshot the owner chose to share. */
+  screen: JobChoice;
   fallbackOrder: ProviderId[];
   /** How long a speaker must be silent before their sentence counts as finished. */
   pauseMs: number;

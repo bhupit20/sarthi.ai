@@ -102,6 +102,9 @@ try {
     (await dash.getByLabel('Your rules for every reply').inputValue()).includes('Never commit to pricing without approval.'),
     'a suggested rule can be added to my rules',
   );
+  await dash.getByRole('button', { name: 'Test with a picture' }).click();
+  await dash.getByText('Works: this model can read pictures.').waitFor();
+  check(true, 'the screen-question model can be tested with a picture');
   await sizeWindow('dashboard', 1280, 820);
   await shot('settings-1280');
   check(await fits(dash), 'Settings fits 1280px');
@@ -150,6 +153,14 @@ try {
   await copilot.getByLabel('Style', { exact: true }).selectOption('professional');
   await copilot.getByText('Sure, I can have it ready by Friday.').waitFor();
   check((await dash.getByLabel('Style', { exact: true }).inputValue()) === 'professional', 'the reply style can be switched from the copilot');
+  await copilot.getByRole('button', { name: 'Ask about my screen' }).click();
+  await copilot.getByAltText('The screenshot you are about to send').waitFor();
+  check(true, 'a screenshot is shown before anything is sent');
+  await copilot.getByLabel('Your question').fill('What is on my screen?');
+  await copilot.getByRole('button', { name: 'Send', exact: true }).click();
+  await copilot.getByText('I can see the red square on my screen now.').waitFor();
+  check(await dash.getByText('The screen shows a red square on a white page.').isVisible(), 'a screen question is answered in the copilot and on the Live page');
+  await copilot.getByRole('button', { name: 'Close the screen answer' }).click();
   await copilot.getByLabel('Your answer in Hindi or English').fill('हाँ, शुक्रवार तक दे दूंगा');
   await copilot.getByLabel('Your answer in Hindi or English').press('Enter');
   await copilot.getByText('We can deliver it by Friday, with two free revisions.').waitFor();

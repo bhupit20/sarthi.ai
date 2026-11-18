@@ -1,5 +1,5 @@
 import { isReplyStyle } from '../meeting/styles';
-import { DEFAULT_SETTINGS } from '../shared/defaults';
+import { DEFAULT_MODELS, DEFAULT_SETTINGS } from '../shared/defaults';
 import { PROVIDER_IDS, type Profile, type ProviderId, type Settings } from '../shared/types';
 import type { KeyValueStore } from './kv';
 
@@ -14,6 +14,12 @@ export async function loadSettings(kv: KeyValueStore): Promise<Settings> {
     keys: { ...DEFAULT_SETTINGS.keys, ...stored.keys },
     live: { ...DEFAULT_SETTINGS.live, ...stored.live },
     summary: { ...DEFAULT_SETTINGS.summary, ...stored.summary },
+    // Settings saved before screen questions existed: use the live provider's image model.
+    screen: stored.screen
+      ? { ...DEFAULT_SETTINGS.screen, ...stored.screen }
+      : stored.live?.provider && PROVIDER_IDS.includes(stored.live.provider)
+        ? { provider: stored.live.provider, model: DEFAULT_MODELS[stored.live.provider].screen }
+        : { ...DEFAULT_SETTINGS.screen },
     fallbackOrder: completeOrder(stored.fallbackOrder),
     replyStyle: isReplyStyle(stored.replyStyle) ? stored.replyStyle : DEFAULT_SETTINGS.replyStyle,
     customInstructions: typeof stored.customInstructions === 'string' ? stored.customInstructions : '',

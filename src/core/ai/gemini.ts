@@ -1,5 +1,5 @@
 import { sseData } from './sse';
-import { ProviderError, httpError, isAbort, type Provider } from './types';
+import { ProviderError, dataUrlParts, httpError, isAbort, type Provider } from './types';
 
 const BASE = 'https://generativelanguage.googleapis.com/v1beta';
 
@@ -14,7 +14,18 @@ export const gemini: Provider = {
         headers: { 'content-type': 'application/json', 'x-goog-api-key': apiKey },
         body: JSON.stringify({
           systemInstruction: { parts: [{ text: req.system }] },
-          contents: [{ role: 'user', parts: [{ text: req.user }] }],
+          contents: [
+            {
+              role: 'user',
+              parts: [
+                { text: req.user },
+                ...(req.images ?? []).map((url) => {
+                  const { mediaType, data } = dataUrlParts(url);
+                  return { inline_data: { mime_type: mediaType, data } };
+                }),
+              ],
+            },
+          ],
           generationConfig: { maxOutputTokens: req.maxTokens },
         }),
         signal: req.signal,

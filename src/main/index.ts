@@ -19,7 +19,7 @@ import { pathToFileURL } from 'node:url';
 import type { ProviderId } from '../core/shared/types';
 import { CHANNELS, type CopilotAction, type Shortcut } from '../shared/api';
 import { toWire } from '../shared/wire';
-import { AiService, fakeProviders } from './ai';
+import { AiService, TEST_IMAGE, fakeProviders } from './ai';
 import { extractWordText } from './extract';
 import { KeyStore, type Cipher } from './secrets';
 
@@ -36,6 +36,43 @@ const testCipher: Cipher = {
 
 let dashboard: BrowserWindow | null = null;
 let copilot: BrowserWindow | null = null;
+
+/** Widest screenshot sent to a provider: enough to read text, small enough to send quickly. */
+const SCREENSHOT_MAX_WIDTH = 1920;
+
+/**
+ * One screenshot of the display the mouse is on, only when the owner asks.
+ * The copilot is hidden while it is taken so it does not cover what they
+ * want to ask about. The picture is returned to the window and never saved.
+ */
+async function captureScreen(): Promise<{ image?: string; width?: number; height?: number; error?: string }> {
+  if (TEST) return { image: TEST_IMAGE, width: 64, height: 64 };
+  if (process.platform === 'darwin' && systemPreferences.getMediaAccessStatus('screen') !== 'granted') {
+    return {
+      error: 'SARTHI is not allowed to see your screen. In System Settings → Privacy & Security → Screen & System Audio Recording, turn SARTHI on, then quit and reopen it.',
+    };
+  }
+  const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+  const scale = Math.min(display.scaleFactor, SCREENSHOT_MAX_WIDTH / display.size.width);
+  const size = { width: Math.round(display.size.width * scale), height: Math.round(display.size.height * scale) };
+  const hidden = copilot?.isVisible() ? copilot : null;
+  try {
+    if (hidden) {
+      hidden.hide();
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: size });
+    const source = sources.find((s) => s.display_id === String(display.id)) ?? sources[0];
+    if (!source || source.thumbnail.isEmpty()) return { error: 'The screenshot came back empty. Check that SARTHI is allowed to record the screen.' };
+    const jpeg = source.thumbnail.toJPEG(80);
+    const { width, height } = source.thumbnail.getSize();
+    return { image: `data:image/jpeg;base64,${jpeg.toString('base64')}`, width, height };
+  } catch {
+    return { error: 'SARTHI could not take a screenshot.' };
+  } finally {
+    hidden?.showInactive();
+  }
+}
 let quitting = false;
 
 /**
@@ -182,7 +219,8 @@ app.whenReady().then(() => {
   ipcMain.on(CHANNELS.aiStart, (event, id, job, request, settings) => ai.start(event.sender, id, job, request, settings));
   ipcMain.on(CHANNELS.aiCancel, (_e, id: string) => ai.cancel(id));
   ipcMain.on(CHANNELS.aiWarm, (_e, job, settings) => ai.warm(job, settings));
-  ipcMain.handle(CHANNELS.aiTest, (_e, provider: ProviderId, model: string) => ai.test(provider, model));
+  ipcMain.handle(CHANNELS.aiTest, (_e, provider: ProviderId, model: string, withImage?: boolean) => ai.test(provider, model, withImage === true));
+  ipcMain.handle(CHANNELS.screenCapture, () => captureScreen());
   ipcMain.handle(CHANNELS.aiModels, (_e, provider: ProviderId) => ai.models(provider));
   ipcMain.handle(CHANNELS.docsExtract, async (_e, name: string, data: ArrayBuffer) => {
     try {

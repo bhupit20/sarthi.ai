@@ -25,6 +25,21 @@ export interface NetworkOptions {
   preconnect?(origin: string): void;
 }
 
+/** A 64×64 picture (a red square on white) for checking that a model reads images. */
+export const TEST_IMAGE = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAWElEQVR42u3ZQQ0AMAgEQaTgXw2OWhUl0MxlDcz74ixfAAAAAAAAAAAAAAC0ASrzaQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA8wAeGgAAAAAAAAAAAIBvABcmUR5ZxPAzrQAAAABJRU5ErkJggg==';
+
+const MAX_IMAGES = 2;
+const MAX_IMAGE_CHARS = 8 * 1024 * 1024;
+
+/** Only well-formed, reasonably sized JPEG/PNG data URLs reach a provider. */
+export function safeImages(images: unknown): string[] | undefined {
+  if (!Array.isArray(images)) return undefined;
+  const ok = images
+    .filter((i): i is string => typeof i === 'string' && i.length <= MAX_IMAGE_CHARS && /^data:image\/(?:jpeg|png);base64,[A-Za-z0-9+/=]+$/.test(i))
+    .slice(0, MAX_IMAGES);
+  return ok.length ? ok : undefined;
+}
+
 export class AiService {
   private running = new Map<string, AbortController>();
 
@@ -51,7 +66,7 @@ export class AiService {
     };
     runJob(
       job,
-      { ...request, signal: abort.signal },
+      { system: String(request.system), user: String(request.user), maxTokens: Number(request.maxTokens), images: safeImages(request.images), signal: abort.signal },
       { ...settings, keys: this.keys.all() },
       { onDelta: (text) => send({ type: 'delta', text }), onProvider: (provider) => send({ type: 'provider', provider }) },
       { providers: this.providers, fetchFn: this.network.fetchFn },
@@ -67,15 +82,20 @@ export class AiService {
   }
 
   /** Resolves to null when the key works. */
-  async test(provider: ProviderId, model: string): Promise<WireError | null> {
+  async test(provider: ProviderId, model: string, withImage = false): Promise<WireError | null> {
     const key = this.keys.get(provider);
     if (!key) return toWire(new Error('Enter a key first.'));
     try {
+      let answer = '';
       await this.providers[provider].stream(
-        { system: 'Reply with the single word OK.', user: 'OK?', model, maxTokens: 64, fast: true },
+        withImage
+          ? { system: 'Answer with one word.', user: 'What colour is the square in this picture?', images: [TEST_IMAGE], model, maxTokens: 64, fast: true }
+          : { system: 'Reply with the single word OK.', user: 'OK?', model, maxTokens: 64, fast: true },
         key,
-        () => {},
+        (t) => (answer += t),
+        this.network.fetchFn,
       );
+      if (withImage && !answer.trim()) return toWire(new Error('The model answered with nothing. It may not read pictures; try another model.'));
       return null;
     } catch (error) {
       return toWire(error);
@@ -99,7 +119,9 @@ export function fakeProviders(): Record<ProviderId, Provider> {
     id: 'claude',
     async stream(req, _key, onDelta) {
       const user = req.user;
-      const text = user.includes('My answer:')
+      const text = req.images?.length
+        ? 'The screen shows a red square on a white page.\nSAY: I can see the red square on my screen now.'
+        : user.includes('My answer:')
         ? 'We can deliver it by Friday, with two free revisions.'
         : req.system.includes('Open questions')
           ? 'Decided\n- First version by Friday\nOpen questions\n- None\nI promised\n- None\nClient promised\n- None\n\n=== REVIEW ===\nME | Send the first version | Friday\nFACT | budget | $5,000\n\n=== PHRASES ===\n- I can have it ready by Friday.'

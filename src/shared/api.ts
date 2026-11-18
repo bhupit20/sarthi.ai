@@ -15,6 +15,8 @@ export interface AiRequest {
   system: string;
   user: string;
   maxTokens: number;
+  /** Screenshots the owner chose to send, as JPEG data URLs. */
+  images?: string[];
 }
 
 /** Settings without keys: keys never leave the main process. */
@@ -25,6 +27,8 @@ export type CopilotAction =
   | { type: 'refine'; kind: RefineKind }
   | { type: 'setStyle'; style: ReplyStyle }
   | { type: 'keepListening' }
+  | { type: 'askScreen'; image: string; question: string }
+  | { type: 'dismissScreen' }
   | { type: 'quickType'; text: string }
   | { type: 'end' }
   | { type: 'dismissError' }
@@ -53,8 +57,16 @@ export interface SarthiApi {
     /** Open the connection to the provider that will answer next. */
     warm(job: Job, settings: PublicSettings): void;
     onEvent(listener: (event: AiEvent) => void): () => void;
-    test(provider: ProviderId, model: string): Promise<WireError | null>;
+    /** With `withImage`, also checks that the model can read a picture. */
+    test(provider: ProviderId, model: string, withImage?: boolean): Promise<WireError | null>;
     models(provider: ProviderId): Promise<{ models?: string[]; error?: WireError }>;
+  };
+  screen: {
+    /**
+     * One screenshot of the display the mouse is on, taken only when the
+     * owner asks. The copilot is hidden while it is taken. Nothing is saved.
+     */
+    capture(): Promise<{ image?: string; width?: number; height?: number; error?: string }>;
   };
   docs: {
     /** Word, RTF and similar files, read by the Mac's own converter. */
@@ -91,6 +103,7 @@ export const CHANNELS = {
   aiTest: 'ai:test',
   aiModels: 'ai:models',
   docsExtract: 'docs:extract',
+  screenCapture: 'screen:capture',
   copilotShow: 'copilot:show',
   copilotHide: 'copilot:hide',
   copilotToggle: 'copilot:toggle',

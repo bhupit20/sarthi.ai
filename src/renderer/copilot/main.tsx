@@ -57,6 +57,8 @@ function Copilot() {
               suggestNow: () => api.copilot.act({ type: 'suggestNow' }),
               refine: (kind) => api.copilot.act({ type: 'refine', kind }),
               setStyle: (style) => api.copilot.act({ type: 'setStyle', style }),
+              askScreen: (image, question) => api.copilot.act({ type: 'askScreen', image, question }),
+              dismissScreen: () => api.copilot.act({ type: 'dismissScreen' }),
               quickType: (text) => api.copilot.act({ type: 'quickType', text }),
               end: () => api.copilot.act({ type: 'end' }),
               copy: (text) => void navigator.clipboard?.writeText(text),

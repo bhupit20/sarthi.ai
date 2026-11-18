@@ -58,4 +58,13 @@ describe('settings', () => {
     await saveProfile(kv, { text: 'I build websites.' });
     expect(await loadProfile(kv)).toEqual({ text: 'I build websites.' });
   });
+
+  it('gives settings saved before screen questions the live provider\'s picture model', async () => {
+    const kv = memoryStore();
+    const { screen: _drop, ...old } = DEFAULT_SETTINGS;
+    await kv.set('settings', { ...old, live: { provider: 'nvidia', model: 'nvidia/nemotron-3.5-lightning-30b-a3b' } });
+    expect((await loadSettings(kv)).screen).toEqual({ provider: 'nvidia', model: 'nvidia/nemotron-3.5-super-vl-120b-a12b' });
+    await saveSettings(kv, { ...DEFAULT_SETTINGS, screen: { provider: 'gemini', model: 'my-model' } });
+    expect((await loadSettings(kv)).screen).toEqual({ provider: 'gemini', model: 'my-model' });
+  });
 });

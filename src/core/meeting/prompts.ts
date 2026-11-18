@@ -153,6 +153,28 @@ Give me the three replies (SHORT, DETAILED, SAFE) to what the client just said:
 ${lastClientText}`;
 }
 
+/** The words after "SAY:" in a screen answer: what to tell the client. */
+export const SAY_MARKER = 'SAY:';
+
+export function buildScreenUser(transcript: TranscriptLine[], question: string): string {
+  return `The conversation so far:
+${conversation(transcript, LIMITS.liveTranscriptChars)}
+
+I am sharing a screenshot of my screen with you. Only I see your answer; the client does not.
+My question: ${question.trim() || 'What should I say about this?'}
+
+Answer me in plain, simple English, in at most four short sentences, using what is on the screen and what you know about this client. Say only what you can actually see; if something is too small or unclear to read, say so instead of guessing.
+If it would help, end with one line that starts with "${SAY_MARKER}" and then one or two sentences I can say to the client, written as me. Leave that line out if there is nothing to say to the client.`;
+}
+
+/** Split a screen answer into the explanation for the owner and the words for the client. */
+export function splitScreenAnswer(text: string): { answer: string; say: string } {
+  const at = text.search(/^[ \t]*[*_]*SAY[*_]*:/im);
+  if (at < 0) return { answer: text.trim(), say: '' };
+  const say = text.slice(at).replace(/^[ \t]*[*_]*SAY[*_]*:[*_]*/i, '');
+  return { answer: text.slice(0, at).trim(), say: clean(say) };
+}
+
 export function buildQuickTypeUser(transcript: TranscriptLine[], lastClientText: string, rough: string): string {
   return `The conversation so far:
 ${conversation(transcript, LIMITS.liveTranscriptChars)}
