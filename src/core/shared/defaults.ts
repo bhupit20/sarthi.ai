@@ -41,6 +41,8 @@ export const LIMITS = {
   liveTranscriptChars: 6000,
   profileChars: 4000,
   clientNotesChars: 4000,
+  /** Document passages sent with one reply request. */
+  knowledgeChars: 2400,
 };
 
 /** If a provider has not started answering after this long, try the next one. */

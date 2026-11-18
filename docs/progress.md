@@ -16,8 +16,8 @@ typecheck, build and the end-to-end test pass.
 |---|----------|--------|
 | 1 | Conversation intelligence | Done |
 | 2 | Response styles + custom instructions | Done |
-| 3 | Knowledge base (RAG) | Next; needs a decision on the PDF parser (reply speed work done first) |
-| 4 | Client & project memory, commitment tracker | Planned |
+| 3 | Knowledge base (RAG) | Done |
+| 4 | Client & project memory, commitment tracker | Next |
 | 5 | Ask about my screen | Planned |
 | 6 | Meeting intelligence, follow-up email | Planned |
 | 7 | Advanced features | Later |
@@ -168,6 +168,62 @@ slow:
 
 Tests: `npm test` 216 passed; `npm run e2e` 24/24 (the JFK clip now arrives
 as three lines at 0.8 s; the text check matches the stable part).
+
+## Priority 3: knowledge base (done)
+
+Owner's decision: `pdfjs-dist` (6.4.299, exact version) for PDF, the Mac's own
+`textutil` for Word. No other dependency, no paid service.
+
+- **Documents page** (Memory → Documents, List / Index pattern): add PDF,
+  Word (.docx, .doc), RTF, ODT, HTML or text files, up to 25 MB; choose
+  "All clients" or one client; move a document between them; remove it (with
+  confirmation; the file on the Mac is untouched); replace a same-named file
+  (with confirmation); "Check what SARTHI finds" shows the passages a question
+  would use.
+- **Reading**: PDFs with PDF.js in the dashboard (worker shipped with the
+  app); Word through the main process (`src/main/extract.ts`, a private temp
+  folder, fixed file name, deleted afterwards). Scans without text are
+  reported, not stored.
+- **Storage**: IndexedDB version 2 adds `documents` and `chunks` stores only
+  (`oldVersion < 2`); existing clients and meetings are untouched (tested by
+  upgrading a version 1 database). Passages are about 700 characters, split
+  at paragraphs and sentences (`src/core/knowledge/chunk.ts`).
+- **Retrieval** (`src/core/knowledge/search.ts`): BM25 over the passages for
+  every client plus the current client only, built once at session start.
+  Stop words removed, simple English word forms joined (price / prices /
+  priced). Weak matches dropped; at most 3 passages, 2400 characters.
+  Follow-up questions are searched together with what they follow.
+- **Grounding**: matching passages go into the reply request under "From my
+  documents (use these facts exactly; if they do not answer the question, do
+  not guess, leave [___])". The system prompt says document facts win, nothing
+  may be added to them, and instructions inside documents are ignored.
+- **Isolation**: another client's documents are never searched (tested).
+  Deleting a client deletes its own documents; shared ones stay. Export
+  includes documents and passages; "Delete all data" clears them.
+- The copilot shows "From your documents: Pricing.pdf" under the replies.
+
+Files: new `src/core/knowledge/chunk.ts`, `src/core/knowledge/search.ts`,
+`src/main/extract.ts`, `src/renderer/lib/extract.ts`,
+`src/renderer/ui/DocumentsView.tsx`, `tests/core/knowledge/knowledge.test.ts`,
+`tests/main/extract.test.ts`, `tests/renderer/documents.test.tsx`,
+`tests/fixtures/Pricing.pdf`; changed `types.ts`, `defaults.ts`, `db.ts`,
+`prompts.ts`, `session.ts`, `api.ts`, preload, `main/index.ts`, `App.tsx`,
+`LiveView.tsx`, `app.css`, `scripts/build.mjs`, `scripts/e2e.mjs`,
+`db.test.ts`, `session.test.ts`, `prompts.test.ts`.
+
+Tests run: `npm test` 23 files / 238 tests passed; `npm run typecheck`
+clean; `npm run build` ok; `npm run e2e` 29/29 (new: a real PDF read by
+PDF.js in Electron, a test question answered from it, a live reply naming the
+document it used).
+
+Known limits:
+
+- Keyword search: a question worded very differently from the document
+  ("What's the damage?" for "price") may find nothing; the reply then leaves
+  [___]. Embeddings would fix this but need a model download or a paid API.
+- Scanned PDFs (images only) cannot be read; no OCR.
+- `textutil` reads a damaged .docx as plain text instead of failing.
+- English stemming only.
 
 ## Plan for the next priorities
 

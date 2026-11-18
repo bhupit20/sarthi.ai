@@ -14,15 +14,11 @@
     "e2e": "npm run build && node scripts/e2e.mjs",
     "dist:mac": "npm run build && electron-builder --mac"
   },
-  "dependencies": {},
   "devDependencies": {
     "@anthropic-ai/sdk": "^1.10.0",
     "@fontsource/bricolage-grotesque": "^5.3.0",
     "@fontsource/hanken-grotesk": "^5.3.0",
     "@huggingface/transformers": "^3.8.1",
-    "idb": "^8.0.4",
-    "react": "^18.3.1",
-    "react-dom": "^18.3.1",
     "@testing-library/dom": "^10.4.2",
     "@testing-library/react": "^16.3.3",
     "@types/node": "^26.6.6",
@@ -32,7 +28,11 @@
     "electron-builder": "^26.18.0",
     "esbuild": "^0.28.2",
     "fake-indexeddb": "^6.2.8",
+    "idb": "^8.0.4",
     "jsdom": "^31.0.1",
+    "pdfjs-dist": "6.4.299",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
     "typescript": "^7.0.2",
     "vitest": "^5.1.1"
   },

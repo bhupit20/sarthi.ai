@@ -22,6 +22,9 @@ const api: SarthiApi = {
     test: (provider, model) => ipcRenderer.invoke(CHANNELS.aiTest, provider, model),
     models: (provider) => ipcRenderer.invoke(CHANNELS.aiModels, provider),
   },
+  docs: {
+    extractText: (name, data) => ipcRenderer.invoke(CHANNELS.docsExtract, name, data),
+  },
   copilot: {
     show: () => ipcRenderer.send(CHANNELS.copilotShow),
     hide: () => ipcRenderer.send(CHANNELS.copilotHide),

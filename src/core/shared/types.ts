@@ -55,6 +55,30 @@ export interface Client {
   importedDocIds?: string[];
 }
 
+/** A document the owner added to the knowledge base. */
+export interface KnowledgeDoc {
+  id: string;
+  /** The file name, shown to the owner and given to the AI as the source. */
+  name: string;
+  kind: 'pdf' | 'word' | 'text';
+  /** The client it belongs to, or '' when it is for every client. */
+  clientId: string;
+  addedAt: number;
+  chars: number;
+  passages: number;
+}
+
+/** One passage of a document, the unit that is searched and sent with a reply. */
+export interface KnowledgeChunk {
+  id: string;
+  docId: string;
+  /** Copied from the document, so one client's passages are found without reading the others. */
+  clientId: string;
+  docName: string;
+  index: number;
+  text: string;
+}
+
 export interface TranscriptLine {
   speaker: string;
   text: string;

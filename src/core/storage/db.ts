@@ -1,11 +1,11 @@
 import { openDB, type IDBPDatabase } from 'idb';
-import type { Client, Meeting } from '../shared/types';
+import type { Client, KnowledgeChunk, KnowledgeDoc, Meeting } from '../shared/types';
 
 export interface Db {
   listClients(): Promise<Client[]>;
   getClient(id: string): Promise<Client | undefined>;
   saveClient(c: Client): Promise<void>;
-  /** Also deletes the client's meetings. */
+  /** Also deletes the client's meetings and the documents that belong only to it. */
   deleteClient(id: string): Promise<void>;
   findClientByMeetCode(code: string): Promise<Client | undefined>;
   /** A meet code belongs to one client: linking removes it from any other. */
@@ -14,7 +14,16 @@ export interface Db {
   /** Newest first. */
   listMeetings(clientId: string): Promise<Meeting[]>;
   unfinishedMeetings(): Promise<Meeting[]>;
-  exportAll(): Promise<{ clients: Client[]; meetings: Meeting[] }>;
+  /** Newest first. */
+  listDocuments(): Promise<KnowledgeDoc[]>;
+  /** Saves the document and its passages together. */
+  saveDocument(doc: KnowledgeDoc, chunks: KnowledgeChunk[]): Promise<void>;
+  deleteDocument(id: string): Promise<void>;
+  /** Moves a document to one client ('' = every client). */
+  setDocumentClient(id: string, clientId: string): Promise<void>;
+  /** Passages for every client plus those of this client only. */
+  passagesFor(clientId: string): Promise<KnowledgeChunk[]>;
+  exportAll(): Promise<{ clients: Client[]; meetings: Meeting[]; documents: KnowledgeDoc[]; passages: KnowledgeChunk[] }>;
   deleteAll(): Promise<void>;
 }
 
@@ -23,13 +32,24 @@ export function newId(): string {
 }
 
 export async function openDb(name = 'meet-reply-assistant'): Promise<Db> {
-  const idb: IDBPDatabase = await openDB(name, 1, {
-    upgrade(db) {
-      db.createObjectStore('clients', { keyPath: 'id' });
-      const meetings = db.createObjectStore('meetings', { keyPath: 'id' });
-      meetings.createIndex('clientId', 'clientId');
+  const idb: IDBPDatabase = await openDB(name, 2, {
+    upgrade(db, oldVersion) {
+      if (oldVersion < 1) {
+        db.createObjectStore('clients', { keyPath: 'id' });
+        const meetings = db.createObjectStore('meetings', { keyPath: 'id' });
+        meetings.createIndex('clientId', 'clientId');
+      }
+      // Version 2 only adds the knowledge base; nothing existing is touched.
+      if (oldVersion < 2) {
+        db.createObjectStore('documents', { keyPath: 'id' }).createIndex('clientId', 'clientId');
+        const chunks = db.createObjectStore('chunks', { keyPath: 'id' });
+        chunks.createIndex('docId', 'docId');
+        chunks.createIndex('clientId', 'clientId');
+      }
     },
   });
+
+  const STORES = ['clients', 'meetings', 'documents', 'chunks'] as const;
 
   const allClients = () => idb.getAll('clients') as Promise<Client[]>;
 
@@ -43,10 +63,13 @@ export async function openDb(name = 'meet-reply-assistant'): Promise<Db> {
       await idb.put('clients', c);
     },
     async deleteClient(id) {
-      const tx = idb.transaction(['clients', 'meetings'], 'readwrite');
+      const tx = idb.transaction([...STORES], 'readwrite');
       await tx.objectStore('clients').delete(id);
-      const keys = await tx.objectStore('meetings').index('clientId').getAllKeys(id);
-      await Promise.all(keys.map((k) => tx.objectStore('meetings').delete(k)));
+      // The client's meetings and documents go with it; documents for every client stay.
+      for (const store of ['meetings', 'documents', 'chunks'] as const) {
+        const keys = await tx.objectStore(store).index('clientId').getAllKeys(id);
+        await Promise.all(keys.map((k) => tx.objectStore(store).delete(k)));
+      }
       await tx.done;
     },
     async findClientByMeetCode(code) {
@@ -76,13 +99,49 @@ export async function openDb(name = 'meet-reply-assistant'): Promise<Db> {
       const meetings = (await idb.getAll('meetings')) as Meeting[];
       return meetings.filter((m) => m.endedAt === null).sort((a, b) => b.startedAt - a.startedAt);
     },
+    async listDocuments() {
+      const docs = (await idb.getAll('documents')) as KnowledgeDoc[];
+      return docs.sort((a, b) => b.addedAt - a.addedAt);
+    },
+    async saveDocument(doc, chunks) {
+      const tx = idb.transaction(['documents', 'chunks'], 'readwrite');
+      await tx.objectStore('documents').put(doc);
+      await Promise.all(chunks.map((c) => tx.objectStore('chunks').put({ ...c, docId: doc.id, clientId: doc.clientId, docName: doc.name })));
+      await tx.done;
+    },
+    async deleteDocument(id) {
+      const tx = idb.transaction(['documents', 'chunks'], 'readwrite');
+      await tx.objectStore('documents').delete(id);
+      const keys = await tx.objectStore('chunks').index('docId').getAllKeys(id);
+      await Promise.all(keys.map((k) => tx.objectStore('chunks').delete(k)));
+      await tx.done;
+    },
+    async setDocumentClient(id, clientId) {
+      const tx = idb.transaction(['documents', 'chunks'], 'readwrite');
+      const doc = (await tx.objectStore('documents').get(id)) as KnowledgeDoc | undefined;
+      if (doc) {
+        await tx.objectStore('documents').put({ ...doc, clientId });
+        const chunks = (await tx.objectStore('chunks').index('docId').getAll(id)) as KnowledgeChunk[];
+        await Promise.all(chunks.map((c) => tx.objectStore('chunks').put({ ...c, clientId })));
+      }
+      await tx.done;
+    },
+    async passagesFor(clientId) {
+      const shared = (await idb.getAllFromIndex('chunks', 'clientId', '')) as KnowledgeChunk[];
+      const own = clientId ? ((await idb.getAllFromIndex('chunks', 'clientId', clientId)) as KnowledgeChunk[]) : [];
+      return [...shared, ...own];
+    },
     async exportAll() {
-      return { clients: await allClients(), meetings: (await idb.getAll('meetings')) as Meeting[] };
+      return {
+        clients: await allClients(),
+        meetings: (await idb.getAll('meetings')) as Meeting[],
+        documents: (await idb.getAll('documents')) as KnowledgeDoc[],
+        passages: (await idb.getAll('chunks')) as KnowledgeChunk[],
+      };
     },
     async deleteAll() {
-      const tx = idb.transaction(['clients', 'meetings'], 'readwrite');
-      await tx.objectStore('clients').clear();
-      await tx.objectStore('meetings').clear();
+      const tx = idb.transaction([...STORES], 'readwrite');
+      await Promise.all(STORES.map((s) => tx.objectStore(s).clear()));
       await tx.done;
     },
   };

@@ -101,6 +101,9 @@ export function LiveView({ state, actions, status, compact = false }: LiveViewPr
             </span>
           )}
         </div>
+        {state.sources.length > 0 && (hasReplies || state.suggesting) && (
+          <p className="sources">From your documents: {state.sources.join(', ')}</p>
+        )}
         <div className="style-row">
           <label className="field-label" htmlFor="reply-style">
             Style

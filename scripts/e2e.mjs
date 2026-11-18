@@ -106,6 +106,19 @@ try {
   await shot('settings-1280');
   check(await fits(dash), 'Settings fits 1280px');
 
+  // Documents: a real PDF read by PDF.js inside the app.
+  await dash.getByRole('button', { name: 'Documents' }).click();
+  await dash.getByText('No documents yet').waitFor();
+  await dash.getByTestId('document-input').setInputFiles(resolve('tests/fixtures/Pricing.pdf'));
+  await dash.getByText('1 document added for all clients.').waitFor({ timeout: 30000 });
+  check(true, 'a PDF is read and added to the documents');
+  await dash.getByLabel('Client question').fill('How much does a custom theme cost?');
+  await dash.getByRole('button', { name: 'Check', exact: true }).click();
+  await dash.getByText(/A custom Shopify theme costs \$2,500/).waitFor();
+  check(true, 'the documents answer a test question');
+  check(await fits(dash), 'Documents fits 1280px');
+  await shot('documents-1280');
+
   // Start a session: the recording plays as the client.
   await dash.getByRole('button', { name: 'Home' }).click();
   await dash.getByLabel('Who is the call with?').selectOption('__new__');
@@ -121,6 +134,7 @@ try {
   console.log('     heard:', JSON.stringify(said));
   await dash.getByText('Sure, I can have it ready by Friday.').waitFor();
   check(true, 'replies appear automatically on the Live page');
+  check(await dash.getByText('From your documents: Pricing.pdf').isVisible(), 'replies say which document they used');
 
   // The copilot mirrors the session.
   await copilot.getByText('Sure, I can have it ready by Friday.').waitFor();

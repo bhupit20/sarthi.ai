@@ -464,3 +464,35 @@ button.tile:hover {
 .live-compact .actionbar .btn {
   flex: 1 1 auto;
 }
+
+/* Documents: rows show a file and its controls; they do not open anything. */
+.list-row-static {
+  cursor: default;
+}
+.list-row-static:hover {
+  background: none;
+}
+.list-row-static .list-row-title {
+  color: var(--text);
+}
+.doc-scope {
+  width: auto;
+  max-width: 200px;
+  min-height: var(--hit);
+}
+.doc-hits {
+  margin: 0;
+  padding-left: var(--space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+.doc-hits p {
+  margin: var(--space-1) 0 0;
+  white-space: pre-wrap;
+}
+.sources {
+  font-size: var(--text-xs);
+  color: var(--muted);
+  margin: 0;
+}

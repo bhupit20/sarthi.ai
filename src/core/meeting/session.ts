@@ -4,6 +4,8 @@ import { PROVIDER_NAMES } from '../shared/types';
 import { isEcho } from '../audio/echo';
 import type { Meeting, Profile, ProviderId, ReplyStyle, Settings, Suggestions, TranscriptLine } from '../shared/types';
 import { newId, type Db } from '../storage/db';
+import { KnowledgeIndex, formatPassages } from '../knowledge/search';
+import { LIMITS } from '../shared/defaults';
 import { analyseIntent, intentGuidance, intentLabels } from './intent';
 import { matchPrepared, type PreparedAnswer } from './prepared';
 import {
@@ -42,6 +44,8 @@ export interface SessionState {
    * to the first reply on screen. Null until a reply arrives.
    */
   replyMs: number | null;
+  /** Documents whose passages were sent with the current replies. */
+  sources: string[];
 }
 
 export interface SessionDeps {
@@ -112,6 +116,7 @@ const INITIAL: SessionState = {
   refining: null,
   style: 'natural',
   replyMs: null,
+  sources: [],
 };
 
 /** What the replies on screen answer, kept so they can be rewritten. */
@@ -119,6 +124,9 @@ interface ReplyTarget {
   focus: string;
   guidance: string;
   labels: string[];
+  /** Matching passages from the owner's documents, ready for the prompt. */
+  knowledge: string;
+  sources: string[];
 }
 
 /** One meeting from start to saved summary. Knows nothing about the UI or Chrome. */
@@ -138,6 +146,7 @@ export class MeetingSession {
   private latestClientText = '';
   private target: ReplyTarget | null = null;
   private memory: Memory | null = null;
+  private knowledge = new KnowledgeIndex([]);
   /** The client words the last automatic request answered, so the same words are not answered twice. */
   private lastAsked = '';
 
@@ -172,7 +181,13 @@ export class MeetingSession {
   }
 
   private async begin(meeting: Meeting): Promise<void> {
-    const [loaded, settings] = await Promise.all([loadMemory(this.deps, meeting), this.deps.getSettings()]);
+    const [loaded, settings, passages] = await Promise.all([
+      loadMemory(this.deps, meeting),
+      this.deps.getSettings(),
+      // Documents for every client plus this client's own: never another client's.
+      this.deps.db.passagesFor(meeting.clientId).catch(() => []),
+    ]);
+    this.knowledge = new KnowledgeIndex(passages);
     const memory: Memory = { ...loaded, style: settings.replyStyle, instructions: settings.customInstructions };
     this.memory = memory;
     this.meeting = meeting;
@@ -284,7 +299,15 @@ export class MeetingSession {
     const turn = latestClientTurn(this.state.transcript);
     const focus = turn.text || this.latestClientText;
     const intent = analyseIntent(focus, turn.previous);
-    return { focus, guidance: intentGuidance(intent, turn.previous), labels: intentLabels(intent) };
+    // A follow-up ("And for mobile?") is searched together with what it follows.
+    const hits = this.knowledge.search(intent.followUp && turn.previous ? `${turn.previous} ${focus}` : focus);
+    return {
+      focus,
+      guidance: intentGuidance(intent, turn.previous),
+      labels: intentLabels(intent),
+      knowledge: formatPassages(hits, LIMITS.knowledgeChars),
+      sources: [...new Set(hits.map((h) => h.passage.docName))],
+    };
   }
 
   private suggest(opts: { prepared?: PreparedAnswer | null; auto?: boolean; refine?: RefineKind } = {}): void {
@@ -323,11 +346,13 @@ export class MeetingSession {
       intent: target.labels,
       refining: refine ?? null,
       replyMs: null,
+      sources: target.sources,
     });
 
     const transcript = this.state.transcript;
     const user = buildSuggestUser(transcript, target.focus, {
       guidance: target.guidance,
+      knowledge: target.knowledge,
       refine: refine ? { kind: refine, current } : undefined,
     });
     let text = '';

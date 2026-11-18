@@ -4,6 +4,8 @@ import { SessionController } from '../lib/controller';
 import { sarthi } from '../lib/bridge';
 import { AnswersView } from '../ui/AnswersView';
 import { ClientsView } from '../ui/ClientsView';
+import { DocumentsView } from '../ui/DocumentsView';
+import { extractText } from '../lib/extract';
 import { Icon, type IconName } from '../ui/icons';
 import { PracticeView } from '../ui/PracticeView';
 import { ConfirmProvider } from '../ui/ui';
@@ -12,7 +14,7 @@ import { LiveScreen } from './LiveScreen';
 import type { Services } from './services';
 import { SettingsView } from './SettingsView';
 
-export type View = 'home' | 'live' | 'clients' | 'answers' | 'practice' | 'settings';
+export type View = 'home' | 'live' | 'clients' | 'documents' | 'answers' | 'practice' | 'settings';
 
 const NAV: Array<{ group: string; items: Array<{ view: View; label: string; icon: IconName }> }> = [
   {
@@ -26,6 +28,7 @@ const NAV: Array<{ group: string; items: Array<{ view: View; label: string; icon
     group: 'Memory',
     items: [
       { view: 'clients', label: 'Clients', icon: 'users' },
+      { view: 'documents', label: 'Documents', icon: 'fileText' },
       { view: 'answers', label: 'Answers', icon: 'message' },
       { view: 'practice', label: 'Practice', icon: 'book' },
     ],
@@ -150,6 +153,11 @@ export function App({ services }: { services: Services }) {
           {view === 'clients' && (
             <main>
               <ClientsView deps={services.deps} onStartMeeting={() => setView('home')} />
+            </main>
+          )}
+          {view === 'documents' && (
+            <main>
+              <DocumentsView db={services.deps.db} now={services.deps.now} extract={extractText} />
             </main>
           )}
           {view === 'answers' && (

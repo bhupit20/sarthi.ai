@@ -1,4 +1,5 @@
 import 'fake-indexeddb/auto';
+import { openDB } from 'idb';
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { Client, Meeting } from '../../../src/core/shared/types';
 import { newId, openDb, type Db } from '../../../src/core/storage/db';
@@ -71,6 +72,65 @@ describe('db', () => {
     expect(out.meetings).toHaveLength(1);
     expect(JSON.stringify(out)).not.toContain('"keys"');
     await db.deleteAll();
-    expect(await db.exportAll()).toEqual({ clients: [], meetings: [] });
+    expect(await db.exportAll()).toEqual({ clients: [], meetings: [], documents: [], passages: [] });
+  });
+
+  const doc = (name: string, clientId: string, addedAt = 1) => ({
+    id: newId(), name, kind: 'text' as const, clientId, addedAt, chars: 10, passages: 1,
+  });
+  const chunk = (text: string) => ({ id: newId(), docId: '', clientId: '', docName: '', index: 0, text });
+
+  it('keeps each client\'s documents to that client, and shared ones for all', async () => {
+    const a = client('A');
+    const b = client('B');
+    await db.saveClient(a);
+    await db.saveClient(b);
+    await db.saveDocument(doc('Pricing.pdf', ''), [chunk('Stores cost $900.')]);
+    await db.saveDocument(doc('A brief.docx', a.id, 2), [chunk('A wants a blue theme.')]);
+    await db.saveDocument(doc('B brief.docx', b.id, 3), [chunk('B wants red.')]);
+    expect((await db.passagesFor(a.id)).map((p) => p.text).sort()).toEqual(['A wants a blue theme.', 'Stores cost $900.']);
+    expect((await db.passagesFor(b.id)).map((p) => p.docName).sort()).toEqual(['B brief.docx', 'Pricing.pdf']);
+    expect((await db.listDocuments()).map((d) => d.name)).toEqual(['B brief.docx', 'A brief.docx', 'Pricing.pdf']);
+  });
+
+  it('moves and deletes documents with their passages', async () => {
+    const a = client('A');
+    await db.saveClient(a);
+    const d = doc('Notes.txt', '');
+    await db.saveDocument(d, [chunk('one'), chunk('two')]);
+    await db.setDocumentClient(d.id, a.id);
+    expect(await db.passagesFor('')).toEqual([]);
+    expect(await db.passagesFor(a.id)).toHaveLength(2);
+    await db.deleteDocument(d.id);
+    expect(await db.passagesFor(a.id)).toEqual([]);
+    expect(await db.listDocuments()).toEqual([]);
+  });
+
+  it('deleting a client deletes its documents but not the shared ones', async () => {
+    const a = client('A');
+    await db.saveClient(a);
+    await db.saveDocument(doc('Shared.txt', ''), [chunk('shared')]);
+    await db.saveDocument(doc('Own.txt', a.id), [chunk('own')]);
+    await db.deleteClient(a.id);
+    expect((await db.listDocuments()).map((d) => d.name)).toEqual(['Shared.txt']);
+    expect((await db.passagesFor('')).map((p) => p.text)).toEqual(['shared']);
+  });
+
+  it('upgrades a database from before the knowledge base without losing anything', async () => {
+    const name = `old-${newId()}`;
+    const old = await openDB(name, 1, {
+      upgrade(d) {
+        d.createObjectStore('clients', { keyPath: 'id' });
+        d.createObjectStore('meetings', { keyPath: 'id' }).createIndex('clientId', 'clientId');
+      },
+    });
+    const a = client('Kept Ltd');
+    await old.put('clients', a);
+    await old.put('meetings', meeting(a.id, 1, 2));
+    old.close();
+    const upgraded = await openDb(name);
+    expect((await upgraded.listClients()).map((c) => c.name)).toEqual(['Kept Ltd']);
+    expect(await upgraded.listMeetings(a.id)).toHaveLength(1);
+    expect(await upgraded.listDocuments()).toEqual([]);
   });
 });

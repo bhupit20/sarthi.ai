@@ -40,6 +40,8 @@ for (const file of ['dashboard.html', 'copilot.html', 'audio/capture.worklet.js'
   cpSync(`src/renderer/${file}`, `out/renderer/${file.split('/').pop()}`);
 }
 // The speech engine's WebAssembly files ship with the app (no CDN at run time).
+// PDF.js reads PDFs in its own worker, shipped with the app.
+cpSync('node_modules/pdfjs-dist/build/pdf.worker.min.mjs', 'out/renderer/pdf.worker.min.mjs');
 for (const file of ['ort-wasm-simd-threaded.jsep.mjs', 'ort-wasm-simd-threaded.jsep.wasm']) {
   cpSync(`node_modules/@huggingface/transformers/dist/${file}`, `out/renderer/${file}`);
 }

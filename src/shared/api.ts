@@ -56,6 +56,10 @@ export interface SarthiApi {
     test(provider: ProviderId, model: string): Promise<WireError | null>;
     models(provider: ProviderId): Promise<{ models?: string[]; error?: WireError }>;
   };
+  docs: {
+    /** Word, RTF and similar files, read by the Mac's own converter. */
+    extractText(name: string, data: ArrayBuffer): Promise<{ text?: string; error?: string }>;
+  };
   copilot: {
     show(): void;
     hide(): void;
@@ -86,6 +90,7 @@ export const CHANNELS = {
   aiEvent: 'ai:event',
   aiTest: 'ai:test',
   aiModels: 'ai:models',
+  docsExtract: 'docs:extract',
   copilotShow: 'copilot:show',
   copilotHide: 'copilot:hide',
   copilotToggle: 'copilot:toggle',

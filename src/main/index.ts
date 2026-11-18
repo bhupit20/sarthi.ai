@@ -20,6 +20,7 @@ import type { ProviderId } from '../core/shared/types';
 import { CHANNELS, type CopilotAction, type Shortcut } from '../shared/api';
 import { toWire } from '../shared/wire';
 import { AiService, fakeProviders } from './ai';
+import { extractWordText } from './extract';
 import { KeyStore, type Cipher } from './secrets';
 
 const TEST = process.env.SARTHI_TEST === '1';
@@ -183,6 +184,13 @@ app.whenReady().then(() => {
   ipcMain.on(CHANNELS.aiWarm, (_e, job, settings) => ai.warm(job, settings));
   ipcMain.handle(CHANNELS.aiTest, (_e, provider: ProviderId, model: string) => ai.test(provider, model));
   ipcMain.handle(CHANNELS.aiModels, (_e, provider: ProviderId) => ai.models(provider));
+  ipcMain.handle(CHANNELS.docsExtract, async (_e, name: string, data: ArrayBuffer) => {
+    try {
+      return { text: await extractWordText(String(name), new Uint8Array(data)) };
+    } catch (error) {
+      return { error: error instanceof Error ? error.message : 'SARTHI could not read this file.' };
+    }
+  });
 
   ipcMain.on(CHANNELS.copilotShow, () => showCopilot());
   ipcMain.on(CHANNELS.copilotHide, () => copilot?.hide());

@@ -94,6 +94,46 @@ describe('MeetingSession', () => {
     });
   });
 
+  describe('with documents', () => {
+    const addDoc = async (name: string, clientId: string, text: string) => {
+      const id = newId();
+      await db.saveDocument(
+        { id, name, kind: 'text', clientId, addedAt: 1, chars: text.length, passages: 1 },
+        [{ id: newId(), docId: id, clientId, docName: name, index: 0, text }],
+      );
+    };
+    const fresh = async () => {
+      const fake = fakeRun();
+      const s = new MeetingSession({
+        db, getSettings: async () => settings, getProfile: async () => ({ text: '' }), run: fake.run, now: () => Date.now(),
+      });
+      await s.start(client.id, '');
+      return { s, calls: fake.calls };
+    };
+
+    it('sends the passages that fit the question and names their documents', async () => {
+      await addDoc('Pricing.pdf', '', 'A custom Shopify theme costs $2,500, paid 50% upfront.');
+      await addDoc('Process.docx', client.id, 'Revisions: two rounds are included after the first version.');
+      const { s, calls: c } = await fresh();
+      s.addSpeech('client', 'How much would a custom theme cost us?');
+      await settle();
+      expect(c[0]!.req.user).toContain('From my documents');
+      expect(c[0]!.req.user).toContain('[1] From "Pricing.pdf":\nA custom Shopify theme costs $2,500');
+      expect(c[0]!.req.user).not.toContain('Revisions');
+      expect(s.getState().sources).toEqual(['Pricing.pdf']);
+    });
+
+    it('never uses another client\'s documents', async () => {
+      await addDoc('Other client brief.docx', 'someone-else', 'Their custom theme budget is $10,000.');
+      const { s, calls: c } = await fresh();
+      s.addSpeech('client', 'What is the budget for the custom theme?');
+      await settle();
+      expect(c[0]!.req.user).not.toContain('$10,000');
+      expect(c[0]!.req.user).not.toContain('From my documents');
+      expect(s.getState().sources).toEqual([]);
+    });
+  });
+
   it('times the first reply from when the client stopped talking', async () => {
     const spokeAt = Date.now();
     session.addSpeech('client', 'When can you deliver the first version?', spokeAt);
