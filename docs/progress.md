@@ -127,6 +127,24 @@ rule in Settings, switch style from the copilot).
 
 Known limits: a style picked in the copilot lasts for that session only.
 
+## Fixes from the owner's first live call (2026-11-18)
+
+- All 780 saved lines were "Me": call audio permission was off, so macOS gave
+  SARTHI a silent stream while the microphone picked the client up from the
+  speakers. No client lines means no replies. Now: permission is checked
+  after call audio starts, and if the microphone hears 3 sentences while the
+  call audio hears none, the copilot explains why there are no replies.
+- "Allow call audio" now asks macOS first, so SARTHI appears in Screen &
+  System Audio Recording.
+- The speech-model checklist step remembers the cached model after restarts.
+- SARTHI cannot see Meet or Zoom end. After 2 quiet minutes it asks whether
+  the call ended; after 10 it ends and saves on its own
+  (`src/core/audio/watch.ts`).
+- Apple Silicon build installed in /Applications (built outside the iCloud
+  Desktop: `npx electron-builder --mac --arm64 -c.directories.output="$HOME/sarthi-release"`).
+
+Tests: `npm test` 211 passed; `npm run e2e` 24/24.
+
 ## Plan for the next priorities
 
 Same rules throughout: core logic in `src/core` (pure, unit-tested with the
