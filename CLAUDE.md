@@ -1,6 +1,7 @@
 # SARTHI.AI
 
 Electron Mac app (TypeScript, React, esbuild, Vitest, Playwright). See `README.md` and `docs/plan.md`.
+Current work and next steps: `docs/progress.md` (read it first when continuing).
 Tests: `npm test`, `npm run typecheck`; end to end: `xvfb-run -a npm run e2e` (Linux) or `npm run e2e` (Mac).
 
 ## UI/UX skills

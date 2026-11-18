@@ -1,3 +1,4 @@
+import type { RefineKind } from '../../core/meeting/prompts';
 import { MeetingSession, type SessionDeps, type SessionState } from '../../core/meeting/session';
 import type { Meeting } from '../../core/shared/types';
 import { ListeningEngine, type EngineStatus } from '../audio/engine';
@@ -93,6 +94,10 @@ export class SessionController {
     if (!this.session) return;
     await this.engine?.flush();
     this.session.suggestNow();
+  }
+
+  refine(kind: RefineKind): void {
+    this.session?.refine(kind);
   }
 
   quickType(text: string): void {

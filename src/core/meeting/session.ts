@@ -4,11 +4,13 @@ import { PROVIDER_NAMES } from '../shared/types';
 import { isEcho } from '../audio/echo';
 import type { Meeting, Profile, ProviderId, Settings, Suggestions, TranscriptLine } from '../shared/types';
 import { newId, type Db } from '../storage/db';
+import { analyseIntent, intentGuidance, intentLabels } from './intent';
 import { matchPrepared, type PreparedAnswer } from './prepared';
-import { needsReply } from './relevance';
 import {
-  buildQuickTypeUser, buildSuggestUser, buildSummaryPrompt, buildSystem, parseSuggestions, splitSummary, type Memory,
+  buildQuickTypeUser, buildSuggestUser, buildSummaryPrompt, buildSystem, parseSuggestions, splitSummary,
+  type Memory, type RefineKind,
 } from './prompts';
+import { latestClientTurn } from './turns';
 
 export interface SessionState {
   phase: 'idle' | 'live' | 'ending' | 'ended';
@@ -29,6 +31,10 @@ export interface SessionState {
   prepared: PreparedAnswer | null;
   /** The latest client remark that was heard but judged to need no reply. */
   skipped: string | null;
+  /** What was noticed in the client's words ("2 questions", "Concern"). */
+  intent: string[];
+  /** Set while the replies on screen are being rewritten. */
+  refining: RefineKind | null;
 }
 
 export interface SessionDeps {
@@ -95,7 +101,16 @@ const INITIAL: SessionState = {
   meeting: null,
   prepared: null,
   skipped: null,
+  intent: [],
+  refining: null,
 };
+
+/** What the replies on screen answer, kept so they can be rewritten. */
+interface ReplyTarget {
+  focus: string;
+  guidance: string;
+  labels: string[];
+}
 
 /** One meeting from start to saved summary. Knows nothing about the UI or Chrome. */
 export class MeetingSession {
@@ -112,6 +127,9 @@ export class MeetingSession {
   private replyToEverything = false;
   /** The newest thing the client said, whether or not it got replies. */
   private latestClientText = '';
+  private target: ReplyTarget | null = null;
+  /** The client words the last automatic request answered, so the same words are not answered twice. */
+  private lastAsked = '';
 
   constructor(private readonly deps: SessionDeps) {}
 
@@ -151,6 +169,8 @@ export class MeetingSession {
     this.replyToEverything = settings.replyTo === 'everything';
     const lastClient = [...meeting.transcript].reverse().find((l) => !l.own);
     this.latestClientText = lastClient?.text ?? '';
+    this.target = null;
+    this.lastAsked = '';
     this.set({
       ...INITIAL,
       phase: 'live',
@@ -195,7 +215,11 @@ export class MeetingSession {
     if (this.state.phase !== 'live') return;
     // A prepared answer shows at once; it also means the remark needs a reply.
     const prepared = matchPrepared(line.text, this.prepared);
-    if (prepared || this.replyToEverything || needsReply(line.text)) this.suggest(prepared);
+    // Judge the newest sentence on its own: small talk after a question keeps the replies on screen.
+    const turn = latestClientTurn(this.meeting.transcript);
+    const before = turn.lines.length > 1 ? turn.lines[turn.lines.length - 2]!.text : turn.previous;
+    const intent = analyseIntent(line.text, before);
+    if (prepared || this.replyToEverything || intent.needsReply) this.suggest({ prepared, auto: true });
     else this.set({ skipped: line.text });
   }
 
@@ -215,16 +239,66 @@ export class MeetingSession {
     this.suggest();
   }
 
-  private suggest(prepared: PreparedAnswer | null = matchPrepared(this.latestClientText, this.prepared)): void {
+  /**
+   * Rewrite the replies on screen: new wording, shorter, more detailed, more
+   * natural or more professional. They answer the same client words as before.
+   */
+  refine(kind: RefineKind): void {
+    if (this.state.phase !== 'live') return;
+    const { short, detailed, safe } = this.state.suggestions;
+    if (!this.target || !(short || detailed || safe)) {
+      this.suggestNow();
+      return;
+    }
+    this.suggest({ refine: kind });
+  }
+
+  /** What the client said since the owner last answered, and what it needs. */
+  private currentTarget(): ReplyTarget {
+    const turn = latestClientTurn(this.state.transcript);
+    const focus = turn.text || this.latestClientText;
+    const intent = analyseIntent(focus, turn.previous);
+    return { focus, guidance: intentGuidance(intent, turn.previous), labels: intentLabels(intent) };
+  }
+
+  private suggest(opts: { prepared?: PreparedAnswer | null; auto?: boolean; refine?: RefineKind } = {}): void {
+    const refine = opts.refine && this.target ? opts.refine : undefined;
+    const target = refine ? this.target! : this.currentTarget();
+    // The same client words answered again by the automatic trigger would only flicker the screen.
+    if (opts.auto && !refine && target.focus === this.lastAsked && !this.state.error) return;
+    if (!refine) this.lastAsked = opts.auto ? target.focus : '';
+    this.target = target;
+
+    const prepared = refine
+      ? this.state.prepared
+      : opts.prepared !== undefined
+        ? opts.prepared
+        : (matchPrepared(this.latestClientText, this.prepared) ?? matchPrepared(target.focus, this.prepared));
+    const current = this.state.suggestions;
+
     this.suggestAbort?.abort();
     const abort = new AbortController();
     this.suggestAbort = abort;
     const seq = ++this.suggestSeq;
     const newest = () => seq === this.suggestSeq;
-    const lastClientText = this.latestClientText;
-    this.set({ suggestions: {}, suggesting: true, error: null, provider: null, lastClientText, prepared, skipped: null });
+    this.set({
+      // Rewritten replies take the place of the old ones only once they arrive.
+      suggestions: refine ? current : {},
+      suggesting: true,
+      error: null,
+      provider: null,
+      lastClientText: target.focus,
+      prepared,
+      skipped: null,
+      intent: target.labels,
+      refining: refine ?? null,
+    });
 
     const transcript = this.state.transcript;
+    const user = buildSuggestUser(transcript, target.focus, {
+      guidance: target.guidance,
+      refine: refine ? { kind: refine, current } : undefined,
+    });
     let text = '';
     void (async () => {
       try {
@@ -232,23 +306,24 @@ export class MeetingSession {
         if (!newest()) return;
         await this.deps.run(
           'live',
-          { system: this.system, user: buildSuggestUser(transcript, lastClientText), maxTokens: MAX_TOKENS.suggest, signal: abort.signal },
+          { system: this.system, user, maxTokens: MAX_TOKENS.suggest, signal: abort.signal },
           settings,
           {
             onDelta: (t) => {
               if (!newest()) return;
               text += t;
-              this.set({ suggestions: parseSuggestions(text) });
+              const parsed = parseSuggestions(text);
+              if (!refine || Object.keys(parsed).length > 0) this.set({ suggestions: parsed });
             },
             onProvider: (provider) => {
               if (newest()) this.set({ provider });
             },
           },
         );
-        if (newest()) this.set({ suggesting: false });
+        if (newest()) this.set({ suggesting: false, refining: null });
       } catch (error) {
         if (!newest()) return;
-        this.set({ suggesting: false, error: errorMessage(error) || null });
+        this.set({ suggesting: false, refining: null, error: errorMessage(error) || null });
       }
     })();
   }
@@ -268,7 +343,11 @@ export class MeetingSession {
         'live',
         {
           system: this.system,
-          user: buildQuickTypeUser(this.state.transcript, this.latestClientText, note),
+          user: buildQuickTypeUser(
+            this.state.transcript,
+            latestClientTurn(this.state.transcript).text || this.latestClientText,
+            note,
+          ),
           maxTokens: MAX_TOKENS.quickType,
           signal: abort.signal,
         },

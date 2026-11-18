@@ -75,6 +75,8 @@ How to write a reply:
 - Use short sentences and common, everyday words. If a simpler word works, use it. No idioms that are hard to say.
 - Avoid stiff or scripted phrases such as "I would be happy to assist", "Certainly!", "Kindly", "As per", "Please be advised", "I hope this helps", "Rest assured". Do not over-apologise and do not over-thank.
 - Answer what the client just said. Use what you know about me, this client and our earlier meetings (below) so the reply fits the real project.
+- Read the whole conversation, not only the last line. What the client just said may be several sentences and several questions: answer every question they asked, in the order they asked it. If it only makes sense with what came before (a follow-up like "And for mobile?"), answer it in that context.
+- If the client raised a concern, acknowledge it before answering. If they asked me to clarify, explain again more simply.
 - Never invent a price, a date, a deadline, a number or a promise. Use one only if it appears in the information below or in the conversation. If the reply needs a fact you do not have, leave a blank written as [___] for me to fill in, and let the SAFE reply cover me.
 - Do not commit me to new work, discounts or deadlines that I have not agreed to.
 
@@ -91,9 +93,43 @@ function conversation(transcript: TranscriptLine[], maxChars: number): string {
   return text ? trimStart(text, maxChars) : '(the call has just started)';
 }
 
-export function buildSuggestUser(transcript: TranscriptLine[], lastClientText: string): string {
+/** Ways the owner can ask for the replies again. */
+export type RefineKind = 'regenerate' | 'shorter' | 'detailed' | 'natural' | 'professional';
+
+export const REFINE_LABELS: Record<RefineKind, string> = {
+  regenerate: 'New replies',
+  shorter: 'Shorter',
+  detailed: 'More detail',
+  natural: 'More natural',
+  professional: 'More professional',
+};
+
+const REFINE_INSTRUCTIONS: Record<RefineKind, string> = {
+  regenerate: 'Write three new replies that say it differently from these. Do not repeat their wording.',
+  shorter: 'Make each reply shorter and simpler. Keep the same meaning and every fact.',
+  detailed: 'Make each reply more detailed and complete. Add useful, concrete explanation, but only facts that appear in the information or the conversation.',
+  natural: 'Make each reply sound more natural and relaxed, the way a person talks on a call in everyday American English.',
+  professional: 'Make each reply more professional and polished, while it still sounds spoken, not written like an email.',
+};
+
+export interface SuggestExtras {
+  /** What the reply needs, worked out from the client's words (multiple questions, a concern…). */
+  guidance?: string;
+  /** Rewrite the replies already on screen. */
+  refine?: { kind: RefineKind; current: Suggestions };
+}
+
+function currentReplies(s: Suggestions): string {
+  return [`SHORT: ${s.short ?? ''}`, `DETAILED: ${s.detailed ?? ''}`, `SAFE: ${s.safe ?? ''}`].join('\n');
+}
+
+export function buildSuggestUser(transcript: TranscriptLine[], lastClientText: string, extras: SuggestExtras = {}): string {
+  const guidance = extras.guidance?.trim() ? `\n\nWhat to keep in mind:\n${extras.guidance.trim()}` : '';
+  const refine = extras.refine
+    ? `\n\nMy current replies are:\n${currentReplies(extras.refine.current)}\n\n${REFINE_INSTRUCTIONS[extras.refine.kind]} Keep the three labels (SHORT, DETAILED, SAFE).`
+    : '';
   return `The conversation so far:
-${conversation(transcript, LIMITS.liveTranscriptChars)}
+${conversation(transcript, LIMITS.liveTranscriptChars)}${guidance}${refine}
 
 Give me the three replies (SHORT, DETAILED, SAFE) to what the client just said:
 ${lastClientText}`;

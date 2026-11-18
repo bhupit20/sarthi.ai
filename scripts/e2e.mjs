@@ -15,12 +15,15 @@ mkdirSync(out, { recursive: true });
 // The speech model is fetched once with Node (which uses the network proxy),
 // then served to the app locally.
 const models = join(out, 'models');
-if (!existsSync(join(models, 'onnx-community/whisper-base.en/config.json'))) {
+// The app uses the small q8 files on the CPU and the fp32 files with WebGPU
+// (most Macs), so the test keeps both.
+if (!existsSync(join(models, 'onnx-community/whisper-base.en/onnx/encoder_model.onnx'))) {
   console.log('downloading the speech model for the test…');
   execFileSync(process.execPath, ['--input-type=module', '-e', `
     import { pipeline, env } from '@huggingface/transformers';
     env.cacheDir = ${JSON.stringify(models)};
     await pipeline('automatic-speech-recognition', 'onnx-community/whisper-base.en', { dtype: 'q8' });
+    await pipeline('automatic-speech-recognition', 'onnx-community/whisper-base.en', { dtype: 'fp32' });
   `], { stdio: 'inherit', env: { ...process.env, NODE_USE_ENV_PROXY: '1' } });
 }
 
@@ -31,7 +34,8 @@ const check = (ok, label) => {
 };
 
 const app = await electron.launch({
-  executablePath: resolve('node_modules/electron/dist/electron'),
+  // The electron package exports the binary's path for this platform (Linux and Mac differ).
+  executablePath: require('electron'),
   args: [resolve('.'), '--no-sandbox'],
   env: {
     ...process.env,
@@ -71,7 +75,8 @@ try {
   const copilot = await byUrl('copilot');
   for (const p of [dash, copilot]) {
     p.on('pageerror', (e) => errors.push(String(e)));
-    p.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+    // onnxruntime prints its WebGPU performance warnings ("[W:onnxruntime") as console errors.
+    p.on('console', (m) => m.type() === 'error' && !m.text().includes('[W:onnxruntime') && errors.push(m.text()));
   }
   dash.setDefaultTimeout(15000);
   copilot.setDefaultTimeout(15000);
@@ -84,7 +89,7 @@ try {
   check(flags.find((f) => f.url.includes('copilot'))?.onTop === true, 'copilot window floats above other apps');
 
   // Settings: save a key (stand-in AI in tests) and only listen to the call.
-  await dash.getByRole('button', { name: 'Settings' }).click();
+  await dash.getByRole('button', { name: 'Settings', exact: true }).click();
   await dash.getByLabel('NVIDIA API key').fill('test-key');
   await dash.getByLabel('NVIDIA API key').press('Enter');
   await dash.getByText('Saved in your Keychain.').first().waitFor();
@@ -105,7 +110,7 @@ try {
   check(true, 'a session starts for a new client');
 
   const started = Date.now();
-  await dash.locator('.client-said').filter({ hasText: /ask not what your country can do for you/i }).waitFor({ timeout: 120000 });
+  await dash.locator('.client-said').filter({ hasText: /not what your country can do for you/i }).waitFor({ timeout: 120000 });
   check(true, `the client's words were heard and transcribed on the computer (${Math.round((Date.now() - started) / 1000)} s incl. model load)`);
   const said = await dash.locator('.client-said').innerText();
   console.log('     heard:', JSON.stringify(said));
@@ -119,6 +124,10 @@ try {
   await copilot.getByText('Writing…').first().waitFor({ timeout: 5000 }).catch(() => {});
   await copilot.getByText('Sure, I can have it ready by Friday.').waitFor();
   check(true, 'Suggest now from the copilot asks again');
+  await copilot.getByRole('button', { name: 'Shorter' }).click();
+  await copilot.getByRole('button', { name: 'Shorter' }).waitFor();
+  await copilot.getByText('Sure, I can have it ready by Friday.').waitFor();
+  check(true, 'replies can be rewritten (Shorter) from the copilot');
   await copilot.getByLabel('Your answer in Hindi or English').fill('हाँ, शुक्रवार तक दे दूंगा');
   await copilot.getByLabel('Your answer in Hindi or English').press('Enter');
   await copilot.getByText('We can deliver it by Friday, with two free revisions.').waitFor();

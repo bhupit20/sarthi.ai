@@ -93,6 +93,7 @@ export function LiveScreen({
         status={<ListeningStatus engine={live.engine} />}
         actions={{
           suggestNow: () => void controller.suggestNow(),
+          refine: (kind) => controller.refine(kind),
           quickType: (text) => controller.quickType(text),
           end: () => void controller.end(),
           copy: (text) => void navigator.clipboard?.writeText(text),

@@ -35,7 +35,8 @@ export const LIMITS = {
   importedNotesChars: 12000,
   summariesChars: 6000,
   summariesCount: 5,
-  liveTranscriptChars: 3000,
+  /** Enough for roughly the last 10 minutes of a call, so follow-ups keep their context. */
+  liveTranscriptChars: 6000,
   profileChars: 4000,
   clientNotesChars: 4000,
 };

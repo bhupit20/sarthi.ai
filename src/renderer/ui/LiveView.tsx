@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { REFINE_LABELS, type RefineKind } from '../../core/meeting/prompts';
 import type { SessionState } from '../../core/meeting/session';
 import { PROVIDER_NAMES, type Suggestions } from '../../core/shared/types';
 import { Icon } from './icons';
@@ -6,11 +7,15 @@ import { Banner, CopyButton } from './ui';
 
 export interface LiveActions {
   suggestNow(): void;
+  /** Rewrite the replies on screen. */
+  refine(kind: RefineKind): void;
   quickType(rough: string): void;
   end(): void;
   copy(text: string): void;
   dismissError(): void;
 }
+
+const REFINES: RefineKind[] = ['regenerate', 'shorter', 'detailed', 'natural', 'professional'];
 
 const REPLIES: Array<{ key: keyof Suggestions; label: string }> = [
   { key: 'short', label: 'Short' },
@@ -71,6 +76,7 @@ export function LiveView({ state, actions, status, compact = false }: LiveViewPr
           <h2 className="section-label" id="client-said">
             Client said
           </h2>
+          {state.intent.length > 0 && <span className="section-meta">{state.intent.join(' · ')}</span>}
         </div>
         <p className="client-said">{state.lastClientText || <span className="muted">Listening…</span>}</p>
         {state.skipped && (
@@ -118,6 +124,22 @@ export function LiveView({ state, actions, status, compact = false }: LiveViewPr
             );
           })}
         </div>
+        {hasReplies && (
+          <div className="refine" role="group" aria-label="Change the replies">
+            {REFINES.map((kind) => (
+              <button
+                key={kind}
+                className="btn btn-refine"
+                disabled={state.suggesting}
+                aria-busy={state.refining === kind}
+                onClick={() => actions.refine(kind)}
+              >
+                {kind === 'regenerate' && <Icon name="refresh" size={16} />}
+                {state.refining === kind ? 'Rewriting…' : REFINE_LABELS[kind]}
+              </button>
+            ))}
+          </div>
+        )}
       </section>
 
       <section className="composer">

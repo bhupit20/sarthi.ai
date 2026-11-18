@@ -1,3 +1,4 @@
+import type { RefineKind } from '../core/meeting/prompts';
 import type { Job, ProviderId, Settings } from '../core/shared/types';
 import type { WireError } from './wire';
 
@@ -21,6 +22,7 @@ export type PublicSettings = Omit<Settings, 'keys'>;
 
 export type CopilotAction =
   | { type: 'suggestNow' }
+  | { type: 'refine'; kind: RefineKind }
   | { type: 'quickType'; text: string }
   | { type: 'end' }
   | { type: 'dismissError' }

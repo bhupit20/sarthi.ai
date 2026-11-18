@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   buildQuickTypeUser, buildSuggestUser, buildSummaryPrompt, buildSystem, parseSuggestions, splitSummary, trimEnd, trimStart, type Memory,
 } from '../../../src/core/meeting/prompts';
+import { LIMITS } from '../../../src/core/shared/defaults';
 import type { Meeting, TranscriptLine } from '../../../src/core/shared/types';
 
 const meeting = (n: number): Meeting => ({
@@ -138,11 +139,27 @@ describe('user prompts', () => {
 
   it('keeps only the recent conversation and ends with what the client just said', () => {
     const user = buildSuggestUser([...long, line('You', 'Sure.', true)], 'When can you deliver?');
-    expect(user.length).toBeLessThan(3600);
+    expect(user.length).toBeLessThan(LIMITS.liveTranscriptChars + 600);
     expect(user).toContain('sentence number 399');
     expect(user).not.toContain('sentence number 1.');
     expect(user).toContain('Me: Sure.');
     expect(user.trimEnd().endsWith('When can you deliver?')).toBe(true);
+  });
+
+  it('adds guidance and the replies to rewrite, still ending with the client\'s words', () => {
+    const user = buildSuggestUser([line('Sarah', 'When can you deliver?')], 'When can you deliver?', {
+      guidance: 'The client raised a concern.',
+      refine: { kind: 'natural', current: { short: 'By Friday.', safe: 'Let me check.' } },
+    });
+    expect(user).toContain('What to keep in mind:\nThe client raised a concern.');
+    expect(user).toContain('My current replies are:\nSHORT: By Friday.\nDETAILED: \nSAFE: Let me check.');
+    expect(user).toMatch(/more natural/);
+    expect(user.trimEnd().endsWith('When can you deliver?')).toBe(true);
+  });
+
+  it('asks the model to answer every question in the client\'s turn', () => {
+    const system = buildSystem({ profile: { text: '' }, client: { id: 'c', name: 'Acme', notes: '', importedNotes: '', meetCodes: [], createdAt: 0 }, pastMeetings: [] });
+    expect(system).toMatch(/answer every question they asked/);
   });
 
   it('quick-type prompt carries the rough note exactly', () => {

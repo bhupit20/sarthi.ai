@@ -45,6 +45,7 @@ function Copilot() {
             status={<ListeningStatus engine={live!.engine} compact />}
             actions={{
               suggestNow: () => api.copilot.act({ type: 'suggestNow' }),
+              refine: (kind) => api.copilot.act({ type: 'refine', kind }),
               quickType: (text) => api.copilot.act({ type: 'quickType', text }),
               end: () => api.copilot.act({ type: 'end' }),
               copy: (text) => void navigator.clipboard?.writeText(text),

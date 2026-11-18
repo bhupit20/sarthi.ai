@@ -294,6 +294,109 @@ describe('MeetingSession', () => {
     expect((await db.unfinishedMeetings())[0]!.transcript).toHaveLength(2);
   });
 
+  it('answers the client\'s whole turn when one thought arrives as several lines', async () => {
+    await say('b1', 'Sarah', 'We need the store redesigned.');
+    await say('b2', 'Sarah', 'Can you also do the mobile version?');
+    expect(calls).toHaveLength(2);
+    expect(calls[0]!.req.signal!.aborted).toBe(true);
+    expect(session.getState().lastClientText).toBe('We need the store redesigned. Can you also do the mobile version?');
+    expect(calls[1]!.req.user.trimEnd().endsWith('We need the store redesigned. Can you also do the mobile version?')).toBe(true);
+  });
+
+  it('starts a fresh turn after I answer', async () => {
+    await say('b1', 'Sarah', 'What is the total price?');
+    await say('m1', 'You', 'It is nine hundred dollars for the full store.');
+    await say('b2', 'Sarah', 'And when can you start?');
+    expect(session.getState().lastClientText).toBe('And when can you start?');
+    // The earlier question is kept as context for the follow-up.
+    expect(calls[1]!.req.user).toContain('What is the total price?');
+  });
+
+  it('lists several questions for the AI and shows what it noticed', async () => {
+    await say('b1', 'Sarah', 'What would it cost? And how long would it take?');
+    expect(calls[0]!.req.user).toContain('1. What would it cost?');
+    expect(calls[0]!.req.user).toContain('2. And how long would it take?');
+    expect(session.getState().intent).toEqual(['2 questions']);
+  });
+
+  it('flags a concern so the reply acknowledges it', async () => {
+    await say('b1', 'Sarah', "Honestly that's more than we budgeted, it seems expensive.");
+    expect(session.getState().intent).toContain('Concern');
+    expect(calls[0]!.req.user).toMatch(/concern or objection/);
+  });
+
+  it('does not ask for replies to call housekeeping', async () => {
+    await say('b1', 'Sarah', 'Let me share my screen.');
+    expect(calls).toHaveLength(0);
+    expect(session.getState().skipped).toBe('Let me share my screen.');
+  });
+
+  it('Suggest now answers the latest client turn after I already replied', async () => {
+    await say('b1', 'Sarah', 'Can you start on Monday?');
+    calls[0]!.resolve();
+    await say('m1', 'You', 'Yes, Monday works for me.');
+    session.suggestNow();
+    await settle();
+    expect(calls).toHaveLength(2);
+    expect(calls[1]!.req.user.trimEnd().endsWith('Can you start on Monday?')).toBe(true);
+  });
+
+  it('rewrites the replies on screen, keeping them until the new ones arrive', async () => {
+    await say('b1', 'Sarah', 'When can you deliver the first version?');
+    calls[0]!.cb.onDelta('SHORT: By Friday.\nDETAILED: I can deliver by Friday.\nSAFE: Let me check.');
+    calls[0]!.resolve();
+    await settle();
+
+    session.refine('shorter');
+    await settle();
+    expect(calls).toHaveLength(2);
+    expect(calls[1]!.req.user).toContain('My current replies are:\nSHORT: By Friday.');
+    expect(calls[1]!.req.user).toMatch(/Make each reply shorter/);
+    expect(calls[1]!.req.user.trimEnd().endsWith('When can you deliver the first version?')).toBe(true);
+    expect(session.getState()).toMatchObject({ refining: 'shorter', suggesting: true, suggestions: { short: 'By Friday.' } });
+
+    calls[1]!.cb.onDelta('SHORT: Fri');
+    expect(session.getState().suggestions).toEqual({ short: 'Fri' });
+    calls[1]!.resolve();
+    await settle();
+    expect(session.getState()).toMatchObject({ refining: null, suggesting: false });
+  });
+
+  it('keeps the old replies when a rewrite fails', async () => {
+    await say('b1', 'Sarah', 'When can you deliver the first version?');
+    calls[0]!.cb.onDelta('SHORT: By Friday.');
+    calls[0]!.resolve();
+    await settle();
+    session.refine('professional');
+    await settle();
+    calls[1]!.reject(new ProviderError('claude', 500, 'down'));
+    await settle();
+    expect(session.getState()).toMatchObject({ suggestions: { short: 'By Friday.' }, refining: null, suggesting: false });
+    expect(session.getState().error).toContain('down');
+  });
+
+  it('rewriting with nothing on screen simply asks for replies', async () => {
+    await say('b1', 'Sarah', 'Okay that works for me');
+    session.refine('natural');
+    await settle();
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.req.user).not.toContain('My current replies');
+  });
+
+  it('a new client question supersedes a rewrite in progress', async () => {
+    await say('b1', 'Sarah', 'When can you deliver the first version?');
+    calls[0]!.cb.onDelta('SHORT: By Friday.');
+    calls[0]!.resolve();
+    await settle();
+    session.refine('detailed');
+    await settle();
+    await say('m1', 'You', 'I can deliver it by Friday afternoon.');
+    await say('b2', 'Sarah', 'Great. What about hosting?');
+    expect(calls[1]!.req.signal!.aborted).toBe(true);
+    calls[1]!.cb.onDelta('SHORT: stale');
+    expect(session.getState()).toMatchObject({ lastClientText: 'Great. What about hosting?', suggestions: {}, refining: null });
+  });
+
   it('notifies subscribers of every change', async () => {
     const seen: string[] = [];
     const stop = session.subscribe((s) => seen.push(s.lastClientText));
