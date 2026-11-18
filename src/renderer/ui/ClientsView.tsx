@@ -4,9 +4,13 @@ import type { Client, Meeting } from '../../core/shared/types';
 import { newId } from '../../core/storage/db';
 import { Icon } from './icons';
 import { formatDate } from './format';
+import { PROFILE_FIELDS } from '../../core/memory/review';
+import { ReviewList } from './ReviewList';
 import { Banner, EmptyState, PageHead, onTabKeys, useConfirm, type Confirm } from './ui';
 
 const PAGE_SIZE = 20;
+
+type Tab = 'notes' | 'project' | 'commitments' | 'meetings';
 
 export interface ClientsViewProps {
   deps: SessionDeps;
@@ -31,7 +35,8 @@ export function ClientsView({ deps, confirm: confirmProp, onStartMeeting }: Clie
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const [page, setPage] = useState(0);
-  const [tab, setTab] = useState<'notes' | 'meetings'>('notes');
+  const [tab, setTab] = useState<Tab>('notes');
+  const [waiting, setWaiting] = useState(0);
   const [stats, setStats] = useState<Record<string, { count: number; last: number | null }>>({});
 
   const reload = useCallback(async () => {
@@ -53,7 +58,9 @@ export function ClientsView({ deps, confirm: confirmProp, onStartMeeting }: Clie
     setError(null);
     setTab('notes');
     setOpen(client);
-    setMeetings(await db.listMeetings(client.id));
+    const [list, review] = await Promise.all([db.listMeetings(client.id), db.listReview(client.id)]);
+    setMeetings(list);
+    setWaiting(review.filter((i) => i.status === 'proposed').length);
   };
 
   const add = async () => {
@@ -247,31 +254,57 @@ export function ClientsView({ deps, confirm: confirmProp, onStartMeeting }: Clie
       {error && <Banner kind="error">{error}</Banner>}
 
       <div className="subtabs" role="tablist" aria-label="Client sections" onKeyDown={onTabKeys}>
-        <button
-          role="tab"
-          id="tab-notes"
-          aria-controls="panel-notes"
-          className="subtab"
-          aria-selected={tab === 'notes'}
-          tabIndex={tab === 'notes' ? 0 : -1}
-          onClick={() => setTab('notes')}
-        >
-          Notes
-        </button>
-        <button
-          role="tab"
-          id="tab-meetings"
-          aria-controls="panel-meetings"
-          className="subtab"
-          aria-selected={tab === 'meetings'}
-          tabIndex={tab === 'meetings' ? 0 : -1}
-          onClick={() => setTab('meetings')}
-        >
-          Meetings ({meetings.length})
-        </button>
+        {(
+          [
+            ['notes', 'Notes'],
+            ['project', 'Project'],
+            ['commitments', waiting ? `Commitments (${waiting} to review)` : 'Commitments'],
+            ['meetings', `Meetings (${meetings.length})`],
+          ] as const
+        ).map(([id, label]) => (
+          <button
+            key={id}
+            role="tab"
+            id={`tab-${id}`}
+            aria-controls={`panel-${id}`}
+            className="subtab"
+            aria-selected={tab === id}
+            tabIndex={tab === id ? 0 : -1}
+            onClick={() => setTab(id)}
+          >
+            {label}
+          </button>
+        ))}
       </div>
 
-      {tab === 'notes' ? (
+      {tab === 'project' && (
+        <div className="stack" role="tabpanel" id="panel-project" aria-labelledby="tab-project">
+          <p className="muted">Key facts replies can rely on. Confirmed facts from meetings land here too, and you can change any of them.</p>
+          <div className="profile-grid">
+            {PROFILE_FIELDS.map(({ field, label, hint }) => (
+              <div className="field" key={field}>
+                <label className="field-label" htmlFor={`profile-${field}`}>
+                  {label}
+                </label>
+                <input
+                  id={`profile-${field}`}
+                  type="text"
+                  value={open.profile?.[field] ?? ''}
+                  placeholder={hint}
+                  onChange={(e) => edit({ profile: { ...open.profile, [field]: e.target.value } })}
+                  onBlur={() => void save()}
+                />
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+      {tab === 'commitments' && (
+        <div role="tabpanel" id="panel-commitments" aria-labelledby="tab-commitments">
+          <ReviewList db={db} clientId={open.id} now={deps.now} onClientChange={(c) => setOpen(c)} onCount={setWaiting} />
+        </div>
+      )}
+      {tab === 'project' || tab === 'commitments' ? null : tab === 'notes' ? (
         <div className="stack" role="tabpanel" id="panel-notes" aria-labelledby="tab-notes">
           <div className="field">
             <label className="field-label" htmlFor="client-name">

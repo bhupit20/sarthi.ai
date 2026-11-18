@@ -147,7 +147,7 @@ export function App({ services }: { services: Services }) {
           )}
           {view === 'live' && (
             <main>
-              <LiveScreen controller={controller} live={live} onNavigate={setView} />
+              <LiveScreen controller={controller} live={live} onNavigate={setView} db={services.deps.db} now={services.deps.now} />
             </main>
           )}
           {view === 'clients' && (

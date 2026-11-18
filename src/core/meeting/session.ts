@@ -5,6 +5,7 @@ import { isEcho } from '../audio/echo';
 import type { Meeting, Profile, ProviderId, ReplyStyle, Settings, Suggestions, TranscriptLine } from '../shared/types';
 import { newId, type Db } from '../storage/db';
 import { KnowledgeIndex, formatPassages } from '../knowledge/search';
+import { parseReview } from '../memory/review';
 import { LIMITS } from '../shared/defaults';
 import { analyseIntent, intentGuidance, intentLabels } from './intent';
 import { matchPrepared, type PreparedAnswer } from './prepared';
@@ -72,14 +73,15 @@ export function errorMessage(error: unknown): string {
 }
 
 async function loadMemory(deps: SessionDeps, meeting: Meeting): Promise<Memory> {
-  const [profile, client, meetings, prepared] = await Promise.all([
+  const [profile, client, meetings, prepared, review] = await Promise.all([
     deps.getProfile(),
     deps.db.getClient(meeting.clientId),
     deps.db.listMeetings(meeting.clientId),
     deps.getPrepared?.() ?? [],
+    deps.db.listReview(meeting.clientId).catch(() => []),
   ]);
   if (!client) throw new Error('This client no longer exists.');
-  return { profile, client, prepared, pastMeetings: meetings.filter((m) => m.id !== meeting.id && m.endedAt !== null) };
+  return { profile, client, prepared, review, pastMeetings: meetings.filter((m) => m.id !== meeting.id && m.endedAt !== null) };
 }
 
 /** Write (or rewrite) the summary of a saved meeting. Throws if the AI call fails. */
@@ -92,9 +94,12 @@ export async function summarise(deps: SessionDeps, meeting: Meeting): Promise<Me
     onDelta: (t) => (text += t),
     onProvider: () => {},
   });
-  const { summary, practice } = splitSummary(text);
+  const { summary, practice, review } = splitSummary(text);
   const done: Meeting = { ...meeting, endedAt: meeting.endedAt ?? deps.now(), summary: summary || null, practice };
   await deps.db.saveMeeting(done);
+  // Promises and new facts wait for the owner's review; nothing is confirmed here.
+  const proposals = parseReview(review, { clientId: meeting.clientId, meetingId: meeting.id, now: deps.now(), newId });
+  await deps.db.replaceProposals(meeting.id, proposals);
   return done;
 }
 

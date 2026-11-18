@@ -227,6 +227,43 @@ describe('MeetingSession', () => {
     expect((await db.listMeetings(client.id))[0]).toMatchObject({ summary: 'Decided\n- First version by Friday' });
   });
 
+  it('stores promises and facts from the summary as proposals to review', async () => {
+    await say('b1', 'Sarah', 'Our budget is $5,000 and I will send the logo tomorrow.');
+    const ending = session.end();
+    await settle();
+    const summaryCall = calls.find((c) => c.job === 'summary')!;
+    expect(summaryCall.req.system).toContain('=== REVIEW ===');
+    summaryCall.cb.onDelta('Decided\n- None\n\n=== REVIEW ===\nME | Send the homepage mockup | Friday\nCLIENT | Send the logo | tomorrow\nFACT | budget | $5,000\n\n=== PHRASES ===\n- Sure.');
+    summaryCall.resolve();
+    const meeting = await ending;
+    expect(meeting.summary).toBe('Decided\n- None');
+    const review = await db.listReview(client.id);
+    expect(review.map((r) => [r.kind, r.status, r.meetingId === meeting.id])).toEqual([
+      ['commitment', 'proposed', true],
+      ['commitment', 'proposed', true],
+      ['fact', 'proposed', true],
+    ]);
+    expect((await db.getClient(client.id))!.profile).toBeUndefined();
+  });
+
+  it('uses confirmed commitments and project facts in replies, never unreviewed proposals', async () => {
+    await db.saveClient({ ...client, profile: { budget: '$5,000', stack: 'Shopify Plus' } });
+    const base = { clientId: client.id, meetingId: 'old', createdAt: 1, kind: 'commitment' as const, owner: 'me' as const, due: 'Friday' };
+    await db.saveReviewItem({ ...base, id: 'c1', text: 'Send the homepage mockup', status: 'confirmed' });
+    await db.saveReviewItem({ ...base, id: 'c2', text: 'Give a 20% discount', status: 'proposed' });
+    await db.saveReviewItem({ ...base, id: 'c3', text: 'Set up the domain', status: 'done' });
+    const fake = fakeRun();
+    const s2 = new MeetingSession({ db, getSettings: async () => settings, getProfile: async () => ({ text: '' }), run: fake.run, now: () => Date.now() });
+    await s2.start(client.id, '');
+    s2.addSpeech('client', 'When will we see the homepage?');
+    await settle();
+    const system = fake.calls[0]!.req.system;
+    expect(system).toContain('## Project facts\n- Tech stack: Shopify Plus\n- Budget: $5,000');
+    expect(system).toContain('- I will: Send the homepage mockup (by Friday)');
+    expect(system).not.toContain('20% discount');
+    expect(system).not.toContain('Set up the domain');
+  });
+
   it('still finishes and keeps the transcript when the summary fails', async () => {
     await say('b1', 'Sarah', 'We need the first version by Friday.');
     const ending = session.end();

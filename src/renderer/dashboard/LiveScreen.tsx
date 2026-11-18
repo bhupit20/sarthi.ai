@@ -1,5 +1,7 @@
 import { sarthi } from '../lib/bridge';
 import type { LiveSnapshot, SessionController } from '../lib/controller';
+import type { Db } from '../../core/storage/db';
+import { ReviewList } from '../ui/ReviewList';
 import { formatDate } from '../ui/format';
 import { Icon } from '../ui/icons';
 import { ListeningStatus } from '../ui/ListeningStatus';
@@ -11,10 +13,15 @@ export function LiveScreen({
   controller,
   live,
   onNavigate,
+  db,
+  now,
 }: {
   controller: SessionController;
   live: LiveSnapshot;
   onNavigate(view: View): void;
+  /** For reviewing what SARTHI noted once the session is saved. */
+  db?: Db;
+  now?(): number;
 }) {
   const state = live.session;
 
@@ -55,6 +62,9 @@ export function LiveScreen({
             !state.error && <p className="muted">Nothing was said, so there is no summary.</p>
           )}
         </section>
+        {db && now && state.meeting?.summary && (
+          <ReviewList db={db} clientId={state.meeting.clientId} meetingId={state.meeting.id} now={now} />
+        )}
         {state.meeting?.practice && state.meeting.practice.length > 0 && (
           <section className="card">
             <h2 className="section-label">Phrases to practise</h2>

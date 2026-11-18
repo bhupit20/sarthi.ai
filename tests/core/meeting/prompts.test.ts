@@ -53,10 +53,15 @@ describe('splitSummary', () => {
     expect(splitSummary(text)).toEqual({
       summary: 'Decided\n- Ship Friday',
       practice: ["I'll send it by Friday.", 'Could you confirm the colours?', 'That works for me.'],
+      review: '',
     });
   });
   it('keeps everything as the summary when there is no phrases part', () => {
-    expect(splitSummary('Decided\n- Ship Friday')).toEqual({ summary: 'Decided\n- Ship Friday', practice: [] });
+    expect(splitSummary('Decided\n- Ship Friday')).toEqual({ summary: 'Decided\n- Ship Friday', practice: [], review: '' });
+  });
+  it('takes out the review lines between the notes and the phrases', () => {
+    const text = 'Decided\n- Ship Friday\n\n=== REVIEW ===\nME | Send the mockup | Friday\n\n=== PHRASES ===\n- Sure.';
+    expect(splitSummary(text)).toEqual({ summary: 'Decided\n- Ship Friday', review: 'ME | Send the mockup | Friday', practice: ['Sure.'] });
   });
   it('strips quotation marks and skips empty lines', () => {
     expect(splitSummary('X\n=== PHRASES ===\n\n- "Let me check and get back to you."\n-\n').practice).toEqual(['Let me check and get back to you.']);

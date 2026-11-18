@@ -72,7 +72,7 @@ describe('db', () => {
     expect(out.meetings).toHaveLength(1);
     expect(JSON.stringify(out)).not.toContain('"keys"');
     await db.deleteAll();
-    expect(await db.exportAll()).toEqual({ clients: [], meetings: [], documents: [], passages: [] });
+    expect(await db.exportAll()).toEqual({ clients: [], meetings: [], documents: [], passages: [], review: [] });
   });
 
   const doc = (name: string, clientId: string, addedAt = 1) => ({
@@ -132,5 +132,34 @@ describe('db', () => {
     expect((await upgraded.listClients()).map((c) => c.name)).toEqual(['Kept Ltd']);
     expect(await upgraded.listMeetings(a.id)).toHaveLength(1);
     expect(await upgraded.listDocuments()).toEqual([]);
+  });
+
+  const promise = (clientId: string, meetingId: string, text: string, status: 'proposed' | 'confirmed' = 'proposed', createdAt = 1) => ({
+    id: newId(), clientId, meetingId, createdAt, kind: 'commitment' as const, owner: 'me' as const, text, due: '', status,
+  });
+
+  it('replaces only the proposals still waiting for review', async () => {
+    const a = client('A');
+    await db.saveClient(a);
+    await db.saveReviewItem(promise(a.id, 'm1', 'Send mockup', 'confirmed', 1));
+    await db.saveReviewItem(promise(a.id, 'm1', 'Old guess', 'proposed', 2));
+    await db.saveReviewItem(promise(a.id, 'm2', 'Other meeting', 'proposed', 3));
+    await db.replaceProposals('m1', [promise(a.id, 'm1', 'New guess', 'proposed', 4)]);
+    expect((await db.listReview(a.id)).map((i) => i.kind === 'commitment' && i.text)).toEqual(['Send mockup', 'Other meeting', 'New guess']);
+  });
+
+  it('keeps review items per client and deletes them with the client', async () => {
+    const a = client('A');
+    const b = client('B');
+    await db.saveClient(a);
+    await db.saveClient(b);
+    const mine = promise(a.id, 'm1', 'A thing');
+    await db.saveReviewItem(mine);
+    await db.saveReviewItem(promise(b.id, 'm2', 'B thing'));
+    expect(await db.listReview(a.id)).toHaveLength(1);
+    await db.deleteReviewItem(mine.id);
+    expect(await db.listReview(a.id)).toEqual([]);
+    await db.deleteClient(b.id);
+    expect(await db.listReview(b.id)).toEqual([]);
   });
 });

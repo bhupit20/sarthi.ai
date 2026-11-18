@@ -17,8 +17,8 @@ typecheck, build and the end-to-end test pass.
 | 1 | Conversation intelligence | Done |
 | 2 | Response styles + custom instructions | Done |
 | 3 | Knowledge base (RAG) | Done |
-| 4 | Client & project memory, commitment tracker | Next |
-| 5 | Ask about my screen | Planned |
+| 4 | Client & project memory, commitment tracker | Done |
+| 5 | Ask about my screen | Next |
 | 6 | Meeting intelligence, follow-up email | Planned |
 | 7 | Advanced features | Later |
 
@@ -224,6 +224,50 @@ Known limits:
 - Scanned PDFs (images only) cannot be read; no OCR.
 - `textutil` reads a damaged .docx as plain text instead of failing.
 - English stemming only.
+
+## Priority 4: client & project memory, commitment tracker (done)
+
+- **Project facts** per client (Clients → client → Project): company, main
+  contact, project, goals, tech stack, budget, timeline. Stored as
+  `Client.profile` (optional field; old clients need no migration).
+- **Proposals after each meeting**, at no extra AI cost: the existing summary
+  request now also asks for a `=== REVIEW ===` block (`ME | … | when`,
+  `CLIENT | … | when`, `FACT | field | value`). `parseReview`
+  (`src/core/memory/review.ts`) keeps only lines that fit the format.
+  Everything is stored as **proposed**.
+- **Review** (`src/renderer/ui/ReviewList.tsx`): right after the call (this
+  meeting's proposals, under the summary) and on the client's Commitments tab
+  (with "N to review" in the tab name). Confirm, Edit, Dismiss. A confirmed
+  fact updates the project facts (the old value is shown first). Confirmed
+  promises are listed as "Agreed, not done yet" with a Done checkbox; promises
+  can also be added by hand.
+- **Replies use confirmed items only**: "Project facts" and "What we agreed
+  and have not done yet" go into the stable system prompt (and the summary
+  prompt, so it proposes only new or changed facts). Proposed, dismissed and
+  done items are never used (tested).
+- Re-summarising a meeting replaces only its proposals still waiting for
+  review; confirmed, done and dismissed items are kept.
+- **Storage**: IndexedDB version 3 adds a `review` store only. Deleting a
+  client deletes its items; export and "Delete all data" include them.
+
+Files: new `src/core/memory/review.ts`, `src/renderer/ui/ReviewList.tsx`,
+`tests/core/memory/review.test.ts`, `tests/renderer/review.test.tsx`; changed
+`types.ts`, `db.ts`, `prompts.ts`, `session.ts`, `ClientsView.tsx`,
+`LiveScreen.tsx`, `App.tsx`, `app.css`, `src/main/ai.ts` (test stand-in AI),
+`scripts/e2e.mjs`, `db.test.ts`, `session.test.ts`, `prompts.test.ts`.
+
+Tests run: `npm test` 25 files / 249 tests passed; `npm run typecheck`
+clean; `npm run build` ok; `npm run e2e` 33/33 (new: promises wait for
+review after the call, confirm a promise, confirm a fact that fills the
+project facts, Commitments fits 900px).
+
+Known limits:
+
+- Due dates are kept as said ("Friday", "next week"), not as calendar dates,
+  so there are no reminders yet.
+- Proposal quality depends on the summary model; a promise said vaguely may
+  be missed (a missed proposal is preferred to a wrong one).
+- No list of open commitments across all clients yet (fits Priority 6).
 
 ## Plan for the next priorities
 

@@ -1,5 +1,5 @@
 import { openDB, type IDBPDatabase } from 'idb';
-import type { Client, KnowledgeChunk, KnowledgeDoc, Meeting } from '../shared/types';
+import type { Client, KnowledgeChunk, KnowledgeDoc, Meeting, ReviewItem } from '../shared/types';
 
 export interface Db {
   listClients(): Promise<Client[]>;
@@ -23,7 +23,17 @@ export interface Db {
   setDocumentClient(id: string, clientId: string): Promise<void>;
   /** Passages for every client plus those of this client only. */
   passagesFor(clientId: string): Promise<KnowledgeChunk[]>;
-  exportAll(): Promise<{ clients: Client[]; meetings: Meeting[]; documents: KnowledgeDoc[]; passages: KnowledgeChunk[] }>;
+  /** A client's commitments and fact proposals, oldest first. */
+  listReview(clientId: string): Promise<ReviewItem[]>;
+  saveReviewItem(item: ReviewItem): Promise<void>;
+  deleteReviewItem(id: string): Promise<void>;
+  /**
+   * Store a meeting's new proposals. Proposals of that meeting still waiting
+   * for review are replaced; anything the owner already confirmed, finished or
+   * dismissed is kept.
+   */
+  replaceProposals(meetingId: string, items: ReviewItem[]): Promise<void>;
+  exportAll(): Promise<{ clients: Client[]; meetings: Meeting[]; documents: KnowledgeDoc[]; passages: KnowledgeChunk[]; review: ReviewItem[] }>;
   deleteAll(): Promise<void>;
 }
 
@@ -32,7 +42,7 @@ export function newId(): string {
 }
 
 export async function openDb(name = 'meet-reply-assistant'): Promise<Db> {
-  const idb: IDBPDatabase = await openDB(name, 2, {
+  const idb: IDBPDatabase = await openDB(name, 3, {
     upgrade(db, oldVersion) {
       if (oldVersion < 1) {
         db.createObjectStore('clients', { keyPath: 'id' });
@@ -46,10 +56,16 @@ export async function openDb(name = 'meet-reply-assistant'): Promise<Db> {
         chunks.createIndex('docId', 'docId');
         chunks.createIndex('clientId', 'clientId');
       }
+      // Version 3 only adds commitments and fact proposals.
+      if (oldVersion < 3) {
+        const review = db.createObjectStore('review', { keyPath: 'id' });
+        review.createIndex('clientId', 'clientId');
+        review.createIndex('meetingId', 'meetingId');
+      }
     },
   });
 
-  const STORES = ['clients', 'meetings', 'documents', 'chunks'] as const;
+  const STORES = ['clients', 'meetings', 'documents', 'chunks', 'review'] as const;
 
   const allClients = () => idb.getAll('clients') as Promise<Client[]>;
 
@@ -66,7 +82,7 @@ export async function openDb(name = 'meet-reply-assistant'): Promise<Db> {
       const tx = idb.transaction([...STORES], 'readwrite');
       await tx.objectStore('clients').delete(id);
       // The client's meetings and documents go with it; documents for every client stay.
-      for (const store of ['meetings', 'documents', 'chunks'] as const) {
+      for (const store of ['meetings', 'documents', 'chunks', 'review'] as const) {
         const keys = await tx.objectStore(store).index('clientId').getAllKeys(id);
         await Promise.all(keys.map((k) => tx.objectStore(store).delete(k)));
       }
@@ -131,8 +147,26 @@ export async function openDb(name = 'meet-reply-assistant'): Promise<Db> {
       const own = clientId ? ((await idb.getAllFromIndex('chunks', 'clientId', clientId)) as KnowledgeChunk[]) : [];
       return [...shared, ...own];
     },
+    async listReview(clientId) {
+      const items = (await idb.getAllFromIndex('review', 'clientId', clientId)) as ReviewItem[];
+      return items.sort((a, b) => a.createdAt - b.createdAt);
+    },
+    async saveReviewItem(item) {
+      await idb.put('review', item);
+    },
+    async deleteReviewItem(id) {
+      await idb.delete('review', id);
+    },
+    async replaceProposals(meetingId, items) {
+      const tx = idb.transaction('review', 'readwrite');
+      const old = (await tx.store.index('meetingId').getAll(meetingId)) as ReviewItem[];
+      await Promise.all(old.filter((i) => i.status === 'proposed').map((i) => tx.store.delete(i.id)));
+      await Promise.all(items.map((i) => tx.store.put(i)));
+      await tx.done;
+    },
     async exportAll() {
       return {
+        review: (await idb.getAll('review')) as ReviewItem[],
         clients: await allClients(),
         meetings: (await idb.getAll('meetings')) as Meeting[],
         documents: (await idb.getAll('documents')) as KnowledgeDoc[],

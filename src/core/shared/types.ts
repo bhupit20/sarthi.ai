@@ -53,7 +53,44 @@ export interface Client {
   createdAt: number;
   /** Google Drive documents already added to importedNotes. */
   importedDocIds?: string[];
+  /** Key facts about the client's project, kept by the owner (and from confirmed meeting proposals). */
+  profile?: ClientProfile;
 }
+
+export type ProfileField = 'company' | 'contact' | 'project' | 'goals' | 'stack' | 'budget' | 'timeline';
+export type ClientProfile = Partial<Record<ProfileField, string>>;
+
+/**
+ * Something SARTHI noticed in a meeting. It starts as "proposed" and only
+ * counts (is used in replies, or changes the client's facts) once the owner
+ * confirms it.
+ */
+interface ReviewBase {
+  id: string;
+  clientId: string;
+  /** The meeting it came from ('' when the owner added it by hand). */
+  meetingId: string;
+  createdAt: number;
+}
+
+export interface Commitment extends ReviewBase {
+  kind: 'commitment';
+  /** Who promised: the owner ("me") or the client. */
+  owner: 'me' | 'client';
+  text: string;
+  /** As said in the call ("Friday", "next week"); '' when no date was given. */
+  due: string;
+  status: 'proposed' | 'confirmed' | 'done' | 'dismissed';
+}
+
+export interface FactProposal extends ReviewBase {
+  kind: 'fact';
+  field: ProfileField;
+  value: string;
+  status: 'proposed' | 'confirmed' | 'dismissed';
+}
+
+export type ReviewItem = Commitment | FactProposal;
 
 /** A document the owner added to the knowledge base. */
 export interface KnowledgeDoc {

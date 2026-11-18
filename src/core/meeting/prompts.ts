@@ -1,5 +1,6 @@
 import { LIMITS } from '../shared/defaults';
-import type { Client, Meeting, Profile, ReplyStyle, Suggestions, TranscriptLine } from '../shared/types';
+import { REVIEW_INSTRUCTIONS, REVIEW_MARKER, commitmentLines, profileLines } from '../memory/review';
+import type { Client, Meeting, Profile, ReplyStyle, ReviewItem, Suggestions, TranscriptLine } from '../shared/types';
 import { keywordList, type PreparedAnswer } from './prepared';
 import { styleSection } from './styles';
 
@@ -14,6 +15,8 @@ export interface Memory {
   style?: ReplyStyle;
   /** The owner's own rules for every reply. */
   instructions?: string;
+  /** This client's commitments and fact proposals; only confirmed ones reach the prompt. */
+  review?: ReviewItem[];
 }
 
 /** Keep the end of the text (the newest part), starting at a line break when possible. */
@@ -61,6 +64,8 @@ function memorySections(m: Memory): string {
     ...standardAnswers(m.prepared),
     `## Client: ${m.client.name}`,
     `## Client notes\n${orEmpty(trimEnd(m.client.notes, LIMITS.clientNotesChars))}`,
+    `## Project facts\n${orEmpty(profileLines(m.client.profile))}`,
+    `## What we agreed and have not done yet\n${orEmpty(commitmentLines(m.review ?? []))}`,
     `## Past meeting notes\n${orEmpty(trimStart(m.client.importedNotes.trim(), LIMITS.importedNotesChars))}`,
     `## Previous meetings\n${previousMeetings(m.pastMeetings)}`,
   ].join('\n\n');
@@ -182,7 +187,9 @@ Rules:
 - If a heading has nothing, write "None".
 - No introduction and no closing remarks.
 
-After the notes, write a line with exactly ${PHRASES_MARKER} and then five short English sentences for me to practise before my next call. Take them from this call: things I said, put into natural spoken English, or things that would have helped me answer the client. One per line, each starting with "- ", at most 15 words, with contractions, the way a person talks. They are for practice only, so they must not add facts to the notes.
+${REVIEW_INSTRUCTIONS}
+
+Last, write a line with exactly ${PHRASES_MARKER} and then five short English sentences for me to practise before my next call. Take them from this call: things I said, put into natural spoken English, or things that would have helped me answer the client. One per line, each starting with "- ", at most 15 words, with contractions, the way a person talks. They are for practice only, so they must not add facts to the notes.
 
 ${memorySections(m)}`;
   const user = `The full conversation:\n${conversation(transcript, Number.MAX_SAFE_INTEGER)}`;
@@ -191,16 +198,26 @@ ${memorySections(m)}`;
 
 export const PHRASES_MARKER = '=== PHRASES ===';
 
-/** Split the model's after-meeting text into the notes and the phrases to practise. */
-export function splitSummary(text: string): { summary: string; practice: string[] } {
-  const at = text.indexOf(PHRASES_MARKER);
-  if (at < 0) return { summary: text.trim(), practice: [] };
-  const practice = text
-    .slice(at + PHRASES_MARKER.length)
+/**
+ * Split the model's after-meeting text into the notes, the proposals to
+ * review (raw lines, read by parseReview) and the phrases to practise.
+ */
+export function splitSummary(text: string): { summary: string; practice: string[]; review: string } {
+  const phrasesAt = text.indexOf(PHRASES_MARKER);
+  const reviewAt = text.indexOf(REVIEW_MARKER);
+  const ends = [phrasesAt, reviewAt].filter((i) => i >= 0);
+  const summary = (ends.length ? text.slice(0, Math.min(...ends)) : text).trim();
+  const section = (start: number, marker: string) => {
+    if (start < 0) return '';
+    const from = start + marker.length;
+    const next = [phrasesAt, reviewAt].filter((i) => i > start);
+    return text.slice(from, next.length ? Math.min(...next) : text.length);
+  };
+  const practice = section(phrasesAt, PHRASES_MARKER)
     .split('\n')
     .map((line) => clean(line.replace(/^\s*(?:[-*•]|\d+[.)])\s*/, '')))
     .filter(Boolean);
-  return { summary: text.slice(0, at).trim(), practice };
+  return { summary, practice, review: section(reviewAt, REVIEW_MARKER).trim() };
 }
 
 const LABEL = /^[ \t]*[*_]*[ \t]*(short|detailed|safe)[ \t]*[*_]*[ \t]*:[ \t]*[*_]*/gim;
