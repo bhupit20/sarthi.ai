@@ -14,12 +14,14 @@ export interface Cipher {
  * folder. Only the main process reads them; screens only learn which
  * providers have a key.
  */
-export class KeyStore {
-  private encrypted: Partial<Record<ProviderId, string>> = {};
+export class KeyStore<K extends string = ProviderId> {
+  private encrypted: Partial<Record<K, string>> = {};
 
   constructor(
     private readonly path: string,
     private readonly cipher: Cipher,
+    /** The names that may be stored (the AI providers, or 'github'). */
+    private readonly ids: readonly K[] = PROVIDER_IDS as unknown as readonly K[],
   ) {
     try {
       if (existsSync(path)) this.encrypted = JSON.parse(readFileSync(path, 'utf8'));
@@ -28,7 +30,8 @@ export class KeyStore {
     }
   }
 
-  set(provider: ProviderId, key: string): void {
+  set(provider: K, key: string): void {
+    if (!this.ids.includes(provider)) throw new Error('Unknown key name.');
     const value = key.trim();
     if (!value) {
       delete this.encrypted[provider];
@@ -42,7 +45,7 @@ export class KeyStore {
     writeFileSync(this.path, JSON.stringify(this.encrypted), { mode: 0o600 });
   }
 
-  get(provider: ProviderId): string {
+  get(provider: K): string {
     const value = this.encrypted[provider];
     if (!value) return '';
     try {
@@ -52,11 +55,11 @@ export class KeyStore {
     }
   }
 
-  all(): Record<ProviderId, string> {
-    return Object.fromEntries(PROVIDER_IDS.map((id) => [id, this.get(id)])) as Record<ProviderId, string>;
+  all(): Record<K, string> {
+    return Object.fromEntries(this.ids.map((id) => [id, this.get(id)])) as Record<K, string>;
   }
 
-  status(): Record<ProviderId, boolean> {
-    return Object.fromEntries(PROVIDER_IDS.map((id) => [id, Boolean(this.encrypted[id])])) as Record<ProviderId, boolean>;
+  status(): Record<K, boolean> {
+    return Object.fromEntries(this.ids.map((id) => [id, Boolean(this.encrypted[id])])) as Record<K, boolean>;
   }
 }
