@@ -58,6 +58,8 @@ export class ListeningEngine {
   private stopped = false;
   /** Utterances heard from each source since listening started. */
   private heard: Record<Source, number> = { client: 0, me: 0 };
+  /** Sources heard as silence for now (the owner's microphone while they give SARTHI a spoken instruction). */
+  private muted = new Set<Source>();
   private status: EngineStatus;
 
   constructor(private readonly options: EngineOptions) {
@@ -80,6 +82,15 @@ export class ListeningEngine {
     this.context = new AudioContext({ sampleRate: RATE });
     await this.context.audioWorklet.addModule(new URL('./capture.worklet.js', document.baseURI).href);
     await Promise.all([this.startCall(), this.options.listenToMic ? this.startMic() : Promise.resolve()]);
+  }
+
+  /**
+   * Treat one source as silent without stopping it. The other source, and
+   * transcription, carry on as before.
+   */
+  setMuted(source: Source, muted: boolean): void {
+    if (muted) this.muted.add(source);
+    else this.muted.delete(source);
   }
 
   setPauseMs(ms: number): void {
@@ -105,7 +116,8 @@ export class ListeningEngine {
     capture.port.onmessage = (event: MessageEvent<Float32Array>) => {
       const joined = new Float32Array(pending.length + event.data.length);
       joined.set(pending);
-      joined.set(event.data, pending.length);
+      // Muted: silence of the same length, so the detector ends any utterance normally.
+      if (!this.muted.has(source)) joined.set(event.data, pending.length);
       let offset = 0;
       while (joined.length - offset >= FRAME) {
         detector.push(joined.slice(offset, offset + FRAME), this.now());

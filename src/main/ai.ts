@@ -123,6 +123,10 @@ export function fakeProviders(): Record<ProviderId, Provider> {
         ? 'The screen shows a red square on a white page.\nSAY: I can see the red square on my screen now.'
         : req.system.includes('follow-up email')
           ? "Subject: Next steps after today's call\n\nHi,\n\nThanks for the call today. We agreed on the first version by Friday.\n\nBest,\n[Your name]"
+          : user.includes('as heard by speech recognition')
+            ? user.includes('INSTRUCTION:')
+              ? 'INSTRUCTION: Make it more technical and say we will first check the existing Visit module.\nANSWER: We should first review the existing Visit module and evaluate whether it can support the required workflow before introducing any new functionality.'
+              : 'ANSWER: We will first check the existing Visit module.'
           : user.includes('My answer:')
         ? 'We can deliver it by Friday, with two free revisions.'
         : req.system.includes('Open questions')

@@ -159,6 +159,7 @@ export function SettingsView({ services, controller }: { services: Services; con
   };
 
   const model = controller.transcriber.getStatus();
+  const voiceModel = controller.voiceTranscriber.getStatus();
 
   return (
     <div className="column">
@@ -509,6 +510,27 @@ export function SettingsView({ services, controller }: { services: Services; con
             </span>
             {model.state !== 'ready' && model.state !== 'loading' && (
               <button className="btn" onClick={() => void controller.transcriber.load().catch(() => {})}>
+                Download
+              </button>
+            )}
+          </li>
+          <li>
+            <span className="check-body">
+              <span className="check-title">Voice instructions model (Whisper, Hindi and English)</span>
+              <span className="check-help" style={{ display: 'block' }}>
+                {voiceModel.state === 'ready'
+                  ? 'Ready. Press Speak in the copilot to give an instruction in Hindi, Hinglish or English.'
+                  : voiceModel.state === 'loading'
+                    ? `Downloading${voiceModel.progress ? ` · ${Math.round(voiceModel.progress * 100)}%` : ''}…`
+                    : voiceModel.state === 'error'
+                      ? `Could not load: ${voiceModel.error}`
+                      : voiceModel.downloaded
+                        ? 'Downloaded. It loads when a session starts.'
+                        : 'Used only for the Speak button. Downloads once, about 500 MB; download it now so your first instruction is quick.'}
+              </span>
+            </span>
+            {voiceModel.state !== 'ready' && voiceModel.state !== 'loading' && (
+              <button className="btn" onClick={() => void controller.voiceTranscriber.load().catch(() => {})}>
                 Download
               </button>
             )}

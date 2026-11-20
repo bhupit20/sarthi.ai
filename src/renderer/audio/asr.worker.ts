@@ -1,17 +1,22 @@
 /// <reference lib="webworker" />
-import { env, pipeline, type AutomaticSpeechRecognitionPipeline } from '@huggingface/transformers';
+import { env, pipeline, Tensor, type AutomaticSpeechRecognitionPipeline } from '@huggingface/transformers';
+import { DETECT_LANGUAGES, MODEL, type LanguageScores, type TranscribeOptions } from './models';
 
 /**
  * Speech to text on this Mac. The model is downloaded once from Hugging Face
- * and then kept in the app's cache; audio never leaves the computer.
+ * and then kept in the app's cache; audio never leaves the computer. Each
+ * worker runs one model: the English call model, or the multilingual model
+ * for the owner's spoken instructions.
  */
-export const MODEL = 'onnx-community/whisper-base.en';
-
-type Request = { type: 'load'; modelHost?: string } | { type: 'transcribe'; id: number; audio: Float32Array };
+type Request =
+  | { type: 'load'; model?: string; modelHost?: string }
+  | { type: 'transcribe'; id: number; audio: Float32Array; options?: TranscribeOptions }
+  | { type: 'detect'; id: number; audio: Float32Array };
 export type WorkerReply =
   | { type: 'progress'; loaded: number; total: number }
   | { type: 'ready'; device: string }
   | { type: 'text'; id: number; text: string }
+  | { type: 'language'; id: number; scores: LanguageScores }
   | { type: 'error'; id?: number; message: string };
 
 declare const self: DedicatedWorkerGlobalScope;
@@ -24,18 +29,41 @@ if (env.backends.onnx.wasm) env.backends.onnx.wasm.wasmPaths = new URL('./', sel
 const createPipeline = pipeline as unknown as (
   task: 'automatic-speech-recognition',
   model: string,
-  options: { device: string; dtype: string; progress_callback(p: { status: string; file?: string; loaded?: number; total?: number }): void },
+  options: { device: string | Record<string, string>; dtype: string | Record<string, string>; progress_callback(p: { status: string; file?: string; loaded?: number; total?: number }): void },
 ) => Promise<AutomaticSpeechRecognitionPipeline>;
 
+type Adapter = { features: { has(name: string): boolean } };
+
 let asr: Promise<AutomaticSpeechRecognitionPipeline> | null = null;
+let modelName = MODEL;
 const files = new Map<string, { loaded: number; total: number }>();
 
+/**
+ * The call model keeps its tested settings. The voice model runs its encoder
+ * (the heavy part) on the GPU in full precision and its decoder on the
+ * processor with 8-bit weights: measured on this Mac, the only mix that is
+ * both accurate for Hindi and fast (about 2 s). A 16-bit decoder on the GPU
+ * repeated words, a 4-bit one garbled Hindi, a 16-bit encoder lost words, and
+ * everything on the processor took 13 s. About 510 MB, downloaded once.
+ */
+type Dtype = string | Record<string, string>;
+type Device = string | Record<string, string>;
+function precision(model: string, adapter: Adapter | null): { device: Device; dtype: Dtype } {
+  if (!adapter) return { device: 'wasm', dtype: 'q8' };
+  if (model === MODEL) return { device: 'webgpu', dtype: 'fp32' };
+  return {
+    device: { encoder_model: 'webgpu', decoder_model_merged: 'wasm' },
+    dtype: { encoder_model: 'fp32', decoder_model_merged: 'q8' },
+  };
+}
+
 async function load(): Promise<AutomaticSpeechRecognitionPipeline> {
-  const hasGpu = 'gpu' in navigator && (await (navigator as Navigator & { gpu: { requestAdapter(): Promise<unknown> } }).gpu.requestAdapter().catch(() => null));
-  const device = hasGpu ? 'webgpu' : 'wasm';
-  const model = await createPipeline('automatic-speech-recognition', MODEL, {
+  const gpu = (navigator as Navigator & { gpu?: { requestAdapter(): Promise<Adapter | null> } }).gpu;
+  const adapter = gpu ? await gpu.requestAdapter().catch(() => null) : null;
+  const { device, dtype } = precision(modelName, adapter);
+  const model = await createPipeline('automatic-speech-recognition', modelName, {
     device,
-    dtype: device === 'webgpu' ? 'fp32' : 'q8',
+    dtype,
     progress_callback: (p) => {
       if (p.status !== 'progress' || !p.file) return;
       files.set(p.file, { loaded: p.loaded ?? 0, total: p.total ?? 0 });
@@ -49,32 +77,60 @@ async function load(): Promise<AutomaticSpeechRecognitionPipeline> {
     },
   });
   // The first run compiles the GPU programs, which can take seconds. Do it
-  // now, on a second of silence, so the client's first words are not slowed.
-  await model(new Float32Array(16000)).catch(() => {});
-  self.postMessage({ type: 'ready', device } satisfies WorkerReply);
+  // now, on a second of silence, so the first real words are not slowed.
+  await model(new Float32Array(16000), modelName === MODEL ? {} : { language: 'english', task: 'transcribe' }).catch(() => {});
+  self.postMessage({ type: 'ready', device: typeof device === 'string' ? device : 'webgpu+wasm' } satisfies WorkerReply);
   return model;
+}
+
+/**
+ * Whisper's own guess at the spoken language: the scores of its language
+ * tokens right after the start token. The library does not expose this, so
+ * one decoder step is run by hand.
+ */
+async function detect(model: AutomaticSpeechRecognitionPipeline, audio: Float32Array): Promise<LanguageScores> {
+  const ids = (model.tokenizer as unknown as { model: { tokens_to_ids: Map<string, number> } }).model.tokens_to_ids;
+  const start = ids.get('<|startoftranscript|>');
+  if (start === undefined) throw new Error('This speech model cannot tell languages apart.');
+  const { input_features } = await (model.processor as unknown as (a: Float32Array) => Promise<{ input_features: Tensor }>)(audio);
+  const run = model.model as unknown as (inputs: Record<string, Tensor>) => Promise<{ logits: Tensor }>;
+  const { logits } = await run({ input_features, decoder_input_ids: new Tensor('int64', BigInt64Array.from([BigInt(start)]), [1, 1]) });
+  const vocab = logits.dims[logits.dims.length - 1]!;
+  const data = logits.data as Float32Array;
+  const row = data.subarray(data.length - vocab);
+  const scores = {} as LanguageScores;
+  for (const lang of DETECT_LANGUAGES) scores[lang] = row[ids.get(`<|${lang}|>`) ?? 0] ?? Number.NEGATIVE_INFINITY;
+  return scores;
 }
 
 self.onmessage = async (event: MessageEvent<Request>) => {
   const message = event.data;
   try {
-    if (message.type === 'load' && message.modelHost) {
-      // Automated tests serve the model locally.
-      env.remoteHost = message.modelHost;
-      env.remotePathTemplate = '{model}/';
-      env.useBrowserCache = false;
+    if (message.type === 'load') {
+      if (message.model) modelName = message.model;
+      if (message.modelHost) {
+        // Automated tests serve the model locally.
+        env.remoteHost = message.modelHost;
+        env.remotePathTemplate = '{model}/';
+        env.useBrowserCache = false;
+      }
     }
     asr ??= load();
     const model = await asr;
+    if (message.type === 'detect') {
+      self.postMessage({ type: 'language', id: message.id, scores: await detect(model, message.audio) } satisfies WorkerReply);
+      return;
+    }
     if (message.type !== 'transcribe') return;
-    const result = await model(message.audio);
+    const options = message.options?.language ? { language: message.options.language, task: 'transcribe' } : {};
+    const result = await model(message.audio, options);
     const text = Array.isArray(result) ? result.map((r) => r.text).join(' ') : result.text;
     self.postMessage({ type: 'text', id: message.id, text } satisfies WorkerReply);
   } catch (error) {
     if (message.type === 'load') asr = null;
     self.postMessage({
       type: 'error',
-      id: message.type === 'transcribe' ? message.id : undefined,
+      id: message.type === 'load' ? undefined : message.id,
       message: error instanceof Error ? error.message : String(error),
     } satisfies WorkerReply);
   }

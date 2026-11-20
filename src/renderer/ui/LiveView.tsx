@@ -5,6 +5,9 @@ import { isReplyStyle, REPLY_STYLES, STYLE_LABELS } from '../../core/meeting/sty
 import { speakable } from '../../core/meeting/speech';
 import { PROVIDER_NAMES, type ReadAloudMode, type ReplyStyle, type Suggestions } from '../../core/shared/types';
 import { ScreenAsk } from './ScreenAsk';
+import { VoiceRefine } from './VoiceRefine';
+import type { TranscriberStatus } from '../audio/transcriber';
+import type { VoiceMode, VoiceTarget } from '../../core/meeting/voice';
 import { Icon } from './icons';
 import { Banner, CopyButton } from './ui';
 
@@ -26,6 +29,11 @@ export interface LiveActions {
   /** Read a reply aloud with the Mac's voice. */
   readAloud?(text: string): void;
   stopReading?(): void;
+  /** Spoken instructions (Hindi, Hinglish or English). */
+  voiceStart?(mode: VoiceMode, target: VoiceTarget): void;
+  voiceStop?(): void;
+  voiceCancel?(): void;
+  voiceRetry?(): void;
 }
 
 /** Read-aloud in this session: off, or the text being read now ('' when quiet). */
@@ -74,9 +82,12 @@ export interface LiveViewProps {
   /** Compact layout for the floating copilot. */
   compact?: boolean;
   speech?: SpeechView;
+  /** The speech model for spoken instructions, and when the current one started recording. */
+  voiceModel?: TranscriberStatus;
+  voiceSince?: number;
 }
 
-export function LiveView({ state, actions, status, compact = false, speech }: LiveViewProps) {
+export function LiveView({ state, actions, status, compact = false, speech, voiceModel, voiceSince }: LiveViewProps) {
   const [rough, setRough] = useState('');
   const [roughError, setRoughError] = useState(false);
   const transcriptEnd = useRef<HTMLDivElement>(null);
@@ -251,6 +262,22 @@ export function LiveView({ state, actions, status, compact = false, speech }: Li
             Translate
           </button>
         </div>
+        {actions.voiceStart && (
+          <VoiceRefine
+            voice={state.voice}
+            suggestions={state.suggestions}
+            model={voiceModel}
+            since={voiceSince}
+            actions={{
+              voiceStart: actions.voiceStart,
+              voiceStop: () => actions.voiceStop?.(),
+              voiceCancel: () => actions.voiceCancel?.(),
+              voiceRetry: () => actions.voiceRetry?.(),
+              copy: actions.copy,
+            }}
+            readAloud={(text) => <ReadAloudButton text={text} label="the improved answer" speech={speech} actions={actions} />}
+          />
+        )}
         {state.quickType && (
           <article className="reply reply-quick">
             <div className="reply-head">

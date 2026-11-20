@@ -62,6 +62,10 @@ export function App({ services }: { services: Services }) {
       else if (action.type === 'quickType') controller.quickType(action.text);
       else if (action.type === 'readAloud') controller.readAloud(String(action.text));
       else if (action.type === 'stopReading') controller.stopReading();
+      else if (action.type === 'voiceStart') void controller.voiceStart(action.mode, action.target);
+      else if (action.type === 'voiceStop') void controller.voiceStop();
+      else if (action.type === 'voiceCancel') controller.voiceCancel();
+      else if (action.type === 'voiceRetry') controller.voiceRetry();
       else if (action.type === 'end') void controller.end();
       else if (action.type === 'dismissError') controller.dismissError();
     });

@@ -176,6 +176,9 @@ app.whenReady().then(() => {
     if (TEST && path === '__test__/call.wav' && process.env.SARTHI_TEST_CALL_AUDIO) {
       return net.fetch(pathToFileURL(process.env.SARTHI_TEST_CALL_AUDIO).href);
     }
+    if (TEST && path === '__test__/voice.wav' && process.env.SARTHI_TEST_VOICE_AUDIO) {
+      return net.fetch(pathToFileURL(process.env.SARTHI_TEST_VOICE_AUDIO).href);
+    }
     if (TEST && path.startsWith('__models__/') && process.env.SARTHI_TEST_MODELS) {
       const model = join(process.env.SARTHI_TEST_MODELS, path.slice('__models__/'.length));
       // The speech library asks for optional files and expects a 404 when one is absent.

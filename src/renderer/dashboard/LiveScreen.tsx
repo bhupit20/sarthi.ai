@@ -122,7 +122,13 @@ export function LiveScreen({
           dismissError: () => controller.dismissError(),
           readAloud: (text) => controller.readAloud(text),
           stopReading: () => controller.stopReading(),
+          voiceStart: (mode, target) => void controller.voiceStart(mode, target),
+          voiceStop: () => void controller.voiceStop(),
+          voiceCancel: () => controller.voiceCancel(),
+          voiceRetry: () => controller.voiceRetry(),
         }}
+        voiceModel={live.voiceModel}
+        voiceSince={live.voiceSince}
         speech={{ mode: live.readAloud ?? 'off', speaking: live.speaking ?? '' }}
       />
     </div>

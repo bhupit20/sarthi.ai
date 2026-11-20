@@ -1,5 +1,6 @@
 import type { RefineKind } from '../core/meeting/prompts';
 import type { DetectedCall } from '../core/audio/calls';
+import type { VoiceMode, VoiceTarget } from '../core/meeting/voice';
 import type { Job, ProviderId, ReplyStyle, Settings } from '../core/shared/types';
 import type { WireError } from './wire';
 
@@ -33,6 +34,10 @@ export type CopilotAction =
   | { type: 'setHindi'; on: boolean }
   | { type: 'quickType'; text: string }
   | { type: 'readAloud'; text: string }
+  | { type: 'voiceStart'; mode: VoiceMode; target: VoiceTarget }
+  | { type: 'voiceStop' }
+  | { type: 'voiceCancel' }
+  | { type: 'voiceRetry' }
   | { type: 'stopReading' }
   | { type: 'end' }
   | { type: 'dismissError' }
@@ -113,7 +118,7 @@ export interface SarthiApi {
   };
   onShortcut(listener: (shortcut: Shortcut) => void): () => void;
   /** Only present in automated tests. */
-  test?: { callAudioUrl?: string; modelHost?: string };
+  test?: { callAudioUrl?: string; voiceAudioUrl?: string; modelHost?: string };
 }
 
 export const CHANNELS = {

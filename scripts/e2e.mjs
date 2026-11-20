@@ -26,6 +26,18 @@ if (!existsSync(join(models, 'onnx-community/whisper-base.en/onnx/encoder_model.
     await pipeline('automatic-speech-recognition', 'onnx-community/whisper-base.en', { dtype: 'fp32' });
   `], { stdio: 'inherit', env: { ...process.env, NODE_USE_ENV_PROXY: '1' } });
 }
+// The multilingual model for spoken instructions: q8 on the CPU; with WebGPU,
+// a 32-bit encoder on the GPU and the q8 decoder on the CPU.
+if (!existsSync(join(models, 'onnx-community/whisper-small/onnx/encoder_model.onnx'))) {
+  console.log('downloading the voice-instruction model for the test…');
+  execFileSync(process.execPath, ['--input-type=module', '-e', `
+    import { pipeline, env } from '@huggingface/transformers';
+    env.cacheDir = ${JSON.stringify(models)};
+    const get = (dtype) => pipeline('automatic-speech-recognition', 'onnx-community/whisper-small', { dtype }).catch((e) => console.log('(downloaded; not runnable here:', e.message, ')'));
+    await get('q8');
+    await get({ encoder_model: 'fp32', decoder_model_merged: 'q8' });
+  `], { stdio: 'inherit', env: { ...process.env, NODE_USE_ENV_PROXY: '1' } });
+}
 
 let failed = false;
 const check = (ok, label) => {
@@ -46,6 +58,8 @@ const app = await electron.launch({
     SARTHI_TEST: '1',
     SARTHI_USER_DATA: mkdtempSync(join(tmpdir(), 'sarthi-')),
     SARTHI_TEST_CALL_AUDIO: resolve('tests/fixtures/jfk-16k.wav'),
+    // "इस जवाब को थोड़ा टेक्निकल बनाओ और बताओ कि पहले मौजूदा विज़िट मॉड्यूल चेक करेंगे।" (macOS voice Lekha)
+    SARTHI_TEST_VOICE_AUDIO: resolve('tests/fixtures/hindi-instruction-16k.wav'),
     SARTHI_TEST_MODELS: models,
     SARTHI_TEST_CALL_TITLES: callTitles,
   },
@@ -186,6 +200,35 @@ try {
   await copilot.getByLabel('Your answer in Hindi or English').press('Enter');
   await copilot.getByText('We can deliver it by Friday, with two free revisions.').waitFor();
   check(true, 'a Hindi answer typed in the copilot comes back in English');
+
+  // A spoken Hindi instruction improves the Detailed reply; the replies stay as they were.
+  await copilot.getByRole('button', { name: 'Speak a change to the reply' }).click();
+  await copilot.getByText('Recording. Speak now.').waitFor();
+  check(true, 'the microphone button starts recording, shown clearly');
+  await copilot.waitForTimeout(6000); // the recording is 5.5 s long
+  const stopped = Date.now();
+  await copilot.getByRole('button', { name: 'Stop recording' }).click();
+  await copilot.locator('.voice-heard').waitFor({ timeout: 180000 });
+  const heard = await copilot.locator('.voice-heard').innerText();
+  console.log('     heard:', JSON.stringify(heard), `(${((Date.now() - stopped) / 1000).toFixed(1)} s after Stop, incl. first model load)`);
+  check(/technical/i.test(heard) && /module/i.test(heard), 'a Hindi instruction is transcribed on this Mac');
+  await copilot.getByText('We should first review the existing Visit module and evaluate whether it can support the required workflow before introducing any new functionality.').waitFor();
+  check(true, 'the spoken instruction gives an improved English reply');
+  await copilot.getByText('You said · Hindi').waitFor({ timeout: 30000 });
+  check(true, 'the spoken language is recognised as Hindi');
+  check(await copilot.getByText('Original detailed reply (unchanged)').isVisible(), 'the original reply is kept next to the new one');
+  check(await copilot.locator('.reply-detailed').getByText('Sure. I can have the first version ready by Friday').isVisible(), 'the suggested replies are not replaced');
+  await copilot.getByRole('button', { name: 'Speak a change to the reply' }).click();
+  await copilot.waitForTimeout(3000);
+  const again = Date.now();
+  await copilot.getByRole('button', { name: 'Stop recording' }).click();
+  await copilot.getByText('Understood:', { exact: false }).waitFor({ timeout: 30000 });
+  console.log(`     second instruction: words and answer ${((Date.now() - again) / 1000).toFixed(1)} s after Stop`);
+  await copilot.getByRole('button', { name: 'Speak a change to the reply' }).click();
+  await copilot.getByText('Recording. Speak now.').waitFor();
+  await copilot.getByRole('button', { name: 'Cancel' }).click();
+  await copilot.waitForFunction(() => !document.querySelector('.reply-voice') && !document.querySelector('.voice-mic-on'));
+  check(true, 'a spoken instruction can be cancelled');
 
   for (const width of [320, 400]) {
     await sizeWindow('copilot', width, 660);

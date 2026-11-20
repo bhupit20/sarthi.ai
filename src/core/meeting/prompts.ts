@@ -101,7 +101,7 @@ SAFE: one or two sentences that are polite and honest but commit to nothing, for
 ${memorySections(m)}`;
 }
 
-function conversation(transcript: TranscriptLine[], maxChars: number): string {
+export function conversation(transcript: TranscriptLine[], maxChars: number): string {
   const text = transcript.map((l) => `${l.own ? 'Me' : l.speaker}: ${l.text}`).join('\n');
   return text ? trimStart(text, maxChars) : '(the call has just started)';
 }

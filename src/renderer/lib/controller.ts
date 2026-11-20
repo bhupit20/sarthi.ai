@@ -6,6 +6,10 @@ import { speakable, SPEECH_RATES } from '../../core/meeting/speech';
 import type { Meeting, ReadAloudMode, ReplyStyle } from '../../core/shared/types';
 import { ListeningEngine, type EngineStatus } from '../audio/engine';
 import { Transcriber, type TranscriberStatus } from '../audio/transcriber';
+import { VOICE_MODEL } from '../audio/models';
+import { VoiceRecorder } from '../audio/voice';
+import { cleanTranscript } from '../../core/audio/transcript';
+import { MAX_VOICE_MS, MIN_VOICE_MS, spokenLanguage, type VoiceMode, type VoiceTarget } from '../../core/meeting/voice';
 import { sarthi } from './bridge';
 
 export interface LiveSnapshot {
@@ -20,7 +24,16 @@ export interface LiveSnapshot {
   readAloud?: ReadAloudMode;
   /** The text the Mac is reading aloud now, or '' / undefined. */
   speaking?: string;
+  /** The speech model for spoken instructions (Hindi, Hinglish, English). */
+  voiceModel?: TranscriberStatus;
+  /** When the current spoken instruction started recording (ms), while recording. */
+  voiceSince?: number;
 }
+
+export const VOICE_MIC_HELP =
+  'SARTHI cannot use your microphone. In System Settings → Privacy & Security → Microphone, turn SARTHI on, then try again.';
+/** How often the words are worked out while the owner is still speaking. */
+const VOICE_PARTIAL_MS = 1500;
 
 const IDLE_ENGINE = (model: TranscriberStatus): EngineStatus => ({ call: 'off', mic: 'off', model, queued: 0 });
 
@@ -31,6 +44,12 @@ const IDLE_ENGINE = (model: TranscriberStatus): EngineStatus => ({ call: 'off', 
  */
 export class SessionController {
   readonly transcriber: Transcriber;
+  /** A second speech model, only for the owner's spoken instructions, so call transcription never waits for it. */
+  readonly voiceTranscriber: Transcriber;
+  private recorder: VoiceRecorder;
+  /** Increases with every spoken instruction; only the newest may touch the state. */
+  private voiceSeq = 0;
+  private voiceTimers: Array<ReturnType<typeof setTimeout>> = [];
   private session: MeetingSession | null = null;
   private engine: ListeningEngine | null = null;
   private stopSession: (() => void) | null = null;
@@ -46,6 +65,8 @@ export class SessionController {
       this.engine?.modelStatus(model);
       if (!this.engine) this.set({ engine: { ...this.snapshot.engine, model } });
     }, sarthi().test?.modelHost);
+    this.voiceTranscriber = new Transcriber((voiceModel) => this.set({ voiceModel }), sarthi().test?.modelHost, VOICE_MODEL);
+    this.recorder = new VoiceRecorder(sarthi().test?.voiceAudioUrl);
     this.snapshot = { session: null, engine: IDLE_ENGINE(this.transcriber.getStatus()), clientName: '' };
     sarthi().speech?.onState(({ text }) => {
       this.session?.speaking(text || null);
@@ -121,6 +142,8 @@ export class SessionController {
       },
     });
     this.engine = engine;
+    // The voice-instruction model loads in the background once it is on this Mac, so the first instruction is quick.
+    if (this.voiceTranscriber.getStatus().downloaded) void this.voiceTranscriber.load().catch(() => {});
     this.heardSpeech();
     this.stopQuietWatch();
     this.quietTimer = setInterval(() => this.checkQuiet(), 15_000);
@@ -227,9 +250,121 @@ export class SessionController {
     if (finished && after.suggestions.short) this.readAloud(after.suggestions.short);
   }
 
+  /**
+   * Start recording a spoken instruction. The owner's microphone is treated
+   * as silent by the call listener meanwhile, so the instruction does not
+   * enter the meeting transcript; the call audio is heard as before.
+   */
+  async voiceStart(mode: VoiceMode, target: VoiceTarget): Promise<void> {
+    if (!this.session || this.snapshot.session?.phase !== 'live') return;
+    // The copilot sends these over IPC: accept only known values.
+    if (mode !== 'refine' && mode !== 'translate') return;
+    if (target !== 'short' && target !== 'detailed' && target !== 'safe') target = 'detailed';
+    this.voiceReset();
+    const seq = this.voiceSeq;
+    const session = this.session;
+    session.voiceStart(mode, target);
+    this.engine?.setMuted('me', true);
+    this.set({ voiceSince: Date.now() });
+    // Usually already loaded; the first time, it downloads while the owner speaks.
+    void this.voiceTranscriber.load().catch(() => {});
+    try {
+      await this.recorder.start();
+    } catch {
+      if (seq !== this.voiceSeq) return;
+      this.voiceReset();
+      session.voiceFailed(VOICE_MIC_HELP);
+      return;
+    }
+    if (seq !== this.voiceSeq) return;
+    const partial = setInterval(() => void this.voicePartial(seq), VOICE_PARTIAL_MS);
+    this.voiceTimers.push(partial as unknown as ReturnType<typeof setTimeout>);
+    this.voiceTimers.push(setTimeout(() => void this.voiceStop(), MAX_VOICE_MS));
+  }
+
+  private partialBusy = false;
+
+  /** Show the words heard so far, when the speech model is free and ready. */
+  private async voicePartial(seq: number): Promise<void> {
+    if (this.partialBusy || !this.recorder.recording || this.recorder.durationMs < 1000) return;
+    if (this.voiceTranscriber.getStatus().state !== 'ready') return;
+    this.partialBusy = true;
+    try {
+      const text = cleanTranscript(await this.voiceTranscriber.transcribe(this.recorder.snapshot(), { language: 'english' }));
+      if (seq === this.voiceSeq && this.recorder.recording && text) this.session?.voicePartial(text);
+    } catch {
+      // The final pass after recording decides; a failed preview changes nothing.
+    } finally {
+      this.partialBusy = false;
+    }
+  }
+
+  /** Stop recording and turn the instruction into an English answer. */
+  async voiceStop(): Promise<void> {
+    if (!this.recorder.recording || !this.session) return;
+    const seq = this.voiceSeq;
+    const session = this.session;
+    const ms = this.recorder.durationMs;
+    const audio = this.recorder.stop();
+    this.clearVoiceTimers();
+    this.set({ voiceSince: undefined });
+    // A short tail so the end of the instruction is not taken as the owner's speech.
+    this.voiceTimers.push(setTimeout(() => seq === this.voiceSeq && this.engine?.setMuted('me', false), 500));
+    if (ms < MIN_VOICE_MS) {
+      session.voiceFailed('That was too short. Press the microphone, speak, then press it again (or hold it while you speak).');
+      return;
+    }
+    session.voiceTranscribing(this.voiceTranscriber.getStatus().state !== 'ready');
+    const forLanguage = audio.slice();
+    try {
+      const text = cleanTranscript(await this.voiceTranscriber.transcribe(audio, { language: 'english' }));
+      if (seq !== this.voiceSeq) return;
+      // Hinglish and Devanagari show in the words; Hindi turned into English needs the model's own guess.
+      const quick = spokenLanguage(text);
+      if (quick !== 'English') session.voiceLanguage(quick);
+      session.voiceHeard(text);
+      if (text) {
+        void this.voiceTranscriber
+          .detectLanguage(forLanguage)
+          .then((scores) => seq === this.voiceSeq && session.voiceLanguage(spokenLanguage(text, scores)))
+          .catch(() => {});
+      }
+    } catch {
+      if (seq === this.voiceSeq) session.voiceFailed('SARTHI could not make out the words. Press the microphone and try again.');
+    }
+  }
+
+  /** Throw the instruction away (recording, words or answer). The suggested replies stay. */
+  voiceCancel(): void {
+    this.voiceReset();
+    this.session?.voiceCancel();
+  }
+
+  voiceRetry(): void {
+    this.session?.voiceRetry();
+  }
+
+  private clearVoiceTimers(): void {
+    this.voiceTimers.forEach((t) => {
+      clearTimeout(t);
+      clearInterval(t);
+    });
+    this.voiceTimers = [];
+  }
+
+  /** Stop any recording and start counting a new instruction. */
+  private voiceReset(): void {
+    this.voiceSeq++;
+    this.clearVoiceTimers();
+    this.recorder.cancel();
+    this.engine?.setMuted('me', false);
+    if (this.snapshot.voiceSince !== undefined) this.set({ voiceSince: undefined });
+  }
+
   async end(): Promise<void> {
     if (!this.session || !this.isLive()) return;
     if (this.snapshot.speaking) this.stopReading();
+    this.voiceReset();
     this.stopQuietWatch();
     this.callEndedAt = null;
     this.set({ quiet: false, callEnded: undefined });

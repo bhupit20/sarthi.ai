@@ -58,6 +58,7 @@ const api: SarthiApi = {
   onShortcut: (listener) => listen(CHANNELS.shortcut, listener),
   ...(process.env.SARTHI_TEST === '1' ? { test: {
         callAudioUrl: process.env.SARTHI_TEST_CALL_AUDIO ? 'sarthi://app/__test__/call.wav' : undefined,
+        voiceAudioUrl: process.env.SARTHI_TEST_VOICE_AUDIO ? 'sarthi://app/__test__/voice.wav' : undefined,
         modelHost: process.env.SARTHI_TEST_MODELS ? 'sarthi://app/__models__/' : undefined,
       } } : {}),
 };

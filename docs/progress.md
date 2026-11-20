@@ -403,6 +403,65 @@ Known limits:
   headphones the client hears it. The real `say` voice was not run in tests.
 - Analytics time on calls is session length (start to end), capped at 4 h.
 
+## Voice-to-answer refinement (owner request after P7)
+
+Speak an instruction in Hindi, Hinglish or English; get a professional
+English answer. "Or say it" under the typed composer, in the copilot and on
+the Live page.
+
+- **Audit first.** The call model `whisper-base.en` is English-only, so it
+  cannot hear Hindi; replacing it would change meeting transcription. A
+  second worker runs the multilingual `onnx-community/whisper-small` (same
+  library, same worker code, `src/renderer/audio/models.ts`) only for
+  instructions, so call transcription never waits for it. No new dependency,
+  no external transcription service, no cost.
+- **Model setup, measured on this Mac** (Lekha voice, Hindi sentence):
+  encoder fp32 on the GPU + decoder q8 on the CPU: correct words, about 2 s
+  from Stop to answer (≈510 MB, downloaded once). Rejected: fp16 decoder on
+  GPU (repeats "the the…"), q4 decoder (garbled Hindi), fp16 encoder (lost
+  words), everything on CPU (13 s), fp32 decoder on GPU (did not load in
+  3 min). Whisper decodes into English: Hindi comes out translated, Hinglish
+  stays in English letters, English is exact.
+- **Language.** transformers.js 3.8 does not auto-detect (it defaults to
+  English), so the language is read from Whisper's own language token
+  (one decoder step, `detect` in the worker), after the words, while the AI
+  is already writing. Devanagari / Hinglish words are recognised from the
+  text (`spokenLanguage`, `src/core/meeting/voice.ts`).
+- **Capture.** Only after pressing Speak: its own microphone stream
+  (`src/renderer/audio/voice.ts`), audio kept in memory and dropped after
+  transcription, max 30 s. Press to start/stop or hold to talk; Esc or
+  Cancel throws it away. The call listener treats the owner's microphone as
+  silent meanwhile (`engine.setMuted`), so the instruction never enters the
+  meeting transcript; call audio carries on. The UI asks the owner to mute
+  themselves in the call app (SARTHI cannot mute Zoom/Meet).
+- **Modes.** Improve reply (choose Short/Detailed/Safe; the AI gets the
+  client's words, the conversation, the reply as it was when Speak was
+  pressed, matching document passages and the session's project context) or
+  Translate. Live job with the usual provider fallback. Output:
+  `INSTRUCTION:` + `ANSWER:`, streamed. The suggested replies are never
+  changed; the original is shown under the new answer. Retry, Close, copy,
+  read aloud.
+- **States.** Recording (red dot, "Stop", timer, words so far every 1.5 s
+  when the model is ready), working out words (or first-time download with
+  %), understanding, writing, done, error with Retry. Settings → Listening
+  has a Download button for the voice model; once on the Mac it loads when a
+  session starts.
+
+Tests run: `npm test` 35 files / 316 tests passed; `npm run typecheck`
+clean; `npm run e2e` with a real Hindi recording (macOS voice Lekha,
+`tests/fixtures/hindi-instruction-16k.wav`) through the real local model:
+heard "Make this answer a little technical and tell us that we will check
+the current visit module.", language Hindi, improved reply shown (stand-in
+AI), originals unchanged, cancel works.
+
+Known limits:
+
+- First use needs the ≈510 MB download (Settings → Download avoids the wait
+  in a call). Macs without WebGPU run it all on the processor (slow).
+- Not tested with the owner's real microphone, real AI key or a real voice.
+- The words-so-far preview re-reads the whole recording; on a slow Mac it
+  may lag behind.
+
 ## Plan for the next priorities
 
 Same rules throughout: core logic in `src/core` (pure, unit-tested with the

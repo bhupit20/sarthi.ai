@@ -602,6 +602,60 @@ describe('MeetingSession', () => {
     expect(session.getState().transcript.map((l) => l.text)).toEqual(['ready by Friday']);
   });
 
+  it('turns a spoken instruction into a new answer and keeps the replies as they were', async () => {
+    await say('b1', 'Client', 'Can you add visit tracking to the app?');
+    calls[0]!.cb.onDelta('SHORT: Yes.\nDETAILED: Yes, we can add visit tracking.\nSAFE: Let me check.');
+    calls[0]!.resolve();
+    await settle();
+    const replies = session.getState().suggestions;
+
+    session.voiceStart('refine', 'detailed');
+    expect(session.getState().voice).toMatchObject({ phase: 'recording', original: 'Yes, we can add visit tracking.' });
+    session.voicePartial('Is answer ko');
+    expect(session.getState().voice!.heard).toBe('Is answer ko');
+    session.voiceTranscribing();
+    session.voiceLanguage('Hinglish');
+    session.voiceHeard('Is answer ko thoda technical banao aur pehle Visit module check karenge');
+    await settle();
+    const ask = calls[1]!;
+    expect(ask.job).toBe('live');
+    expect(ask.req.user).toContain('Yes, we can add visit tracking.');
+    expect(ask.req.user).toContain('(in Hinglish)');
+    expect(ask.req.user).toContain('Can you add visit tracking to the app?');
+    ask.cb.onDelta('INSTRUCTION: Make it technical.\nANSWER: We should first review the existing Visit');
+    expect(session.getState().voice).toMatchObject({ phase: 'thinking', instruction: 'Make it technical.' });
+    ask.cb.onDelta(' module.');
+    ask.resolve();
+    await settle();
+    expect(session.getState().voice).toMatchObject({ phase: 'done', answer: 'We should first review the existing Visit module.' });
+    expect(session.getState().suggestions).toEqual(replies);
+    expect(session.getState().transcript).toHaveLength(1);
+  });
+
+  it('says so when no words were caught, and can retry or cancel', async () => {
+    session.voiceStart('translate', 'short');
+    session.voiceHeard('   ');
+    expect(session.getState().voice).toMatchObject({ phase: 'error', error: expect.stringContaining('did not catch any words') });
+    session.voiceRetry();
+    expect(calls).toHaveLength(0);
+
+    session.voiceStart('translate', 'short');
+    session.voiceHeard('haan Friday tak de dunga');
+    await settle();
+    calls[0]!.reject(new ProviderError('claude', 429, 'slow down'));
+    await settle();
+    expect(session.getState().voice).toMatchObject({ phase: 'error', error: 'Claude rate limit reached. Try again in a moment.' });
+    session.voiceRetry();
+    await settle();
+    expect(calls).toHaveLength(2);
+    session.voiceCancel();
+    await settle();
+    expect(session.getState().voice).toBeNull();
+    // A late answer after cancelling changes nothing.
+    calls[1]!.cb.onDelta('ANSWER: late');
+    expect(session.getState().voice).toBeNull();
+  });
+
   it('notifies subscribers of every change', async () => {
     const seen: string[] = [];
     const stop = session.subscribe((s) => seen.push(s.lastClientText));

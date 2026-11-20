@@ -67,7 +67,13 @@ function Copilot() {
               dismissError: () => api.copilot.act({ type: 'dismissError' }),
               readAloud: (text) => api.copilot.act({ type: 'readAloud', text }),
               stopReading: () => api.copilot.act({ type: 'stopReading' }),
+              voiceStart: (mode, target) => api.copilot.act({ type: 'voiceStart', mode, target }),
+              voiceStop: () => api.copilot.act({ type: 'voiceStop' }),
+              voiceCancel: () => api.copilot.act({ type: 'voiceCancel' }),
+              voiceRetry: () => api.copilot.act({ type: 'voiceRetry' }),
             }}
+            voiceModel={live!.voiceModel}
+            voiceSince={live!.voiceSince}
             speech={{ mode: live!.readAloud ?? 'off', speaking: live!.speaking ?? '' }}
           />
         ) : state?.phase === 'ended' ? (

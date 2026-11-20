@@ -3,6 +3,7 @@ import type { runJob } from '../ai/run';
 import { PROVIDER_NAMES } from '../shared/types';
 import { isEcho } from '../audio/echo';
 import { isOwnVoice, OWN_VOICE_TAIL_MS } from './speech';
+import { buildVoiceUser, parseVoiceAnswer, type SpokenLanguage, type VoiceMode, type VoiceState, type VoiceTarget } from './voice';
 import type { Meeting, Profile, ProviderId, ReplyStyle, Settings, Suggestions, TranscriptLine } from '../shared/types';
 import { newId, type Db } from '../storage/db';
 import { KnowledgeIndex, formatPassages } from '../knowledge/search';
@@ -52,6 +53,8 @@ export interface SessionState {
   hindi: boolean;
   /** The latest question about a screenshot. The picture itself is never kept. */
   screen: { question: string; answer: string; say: string; busy: boolean } | null;
+  /** A spoken instruction and the English answer it produced. The suggested replies are never changed by it. */
+  voice: VoiceState | null;
 }
 
 export interface SessionDeps {
@@ -63,7 +66,7 @@ export interface SessionDeps {
   now(): number;
 }
 
-const MAX_TOKENS = { suggest: 1024, quickType: 1024, summary: 4096, screen: 700, followUp: 1200 };
+const MAX_TOKENS = { suggest: 1024, quickType: 1024, summary: 4096, screen: 700, followUp: 1200, voice: 900 };
 
 export function errorMessage(error: unknown): string {
   if (isAbort(error)) return '';
@@ -156,6 +159,7 @@ const INITIAL: SessionState = {
   sources: [],
   screen: null,
   hindi: false,
+  voice: null,
 };
 
 /** What the replies on screen answer, kept so they can be rewritten. */
@@ -179,6 +183,7 @@ export class MeetingSession {
   private suggestAbort: AbortController | null = null;
   private quickAbort: AbortController | null = null;
   private screenAbort: AbortController | null = null;
+  private voiceAbort: AbortController | null = null;
   private saving: Promise<void> = Promise.resolve();
   private prepared: PreparedAnswer[] = [];
   private replyToEverything = false;
@@ -532,6 +537,113 @@ export class MeetingSession {
     this.set({ screen: null });
   }
 
+  /**
+   * The owner pressed the microphone button. The reply it will change is
+   * kept as it is now, so later replies cannot change what was asked about.
+   */
+  voiceStart(mode: VoiceMode, target: VoiceTarget): void {
+    if (this.state.phase !== 'live') return;
+    this.voiceAbort?.abort();
+    this.voiceAbort = null;
+    const original = mode === 'refine' ? (this.state.suggestions[target] ?? '') : '';
+    this.set({
+      voice: { mode, target, original, phase: 'recording', heard: '', language: null, instruction: '', answer: '', error: null },
+    });
+  }
+
+  private patchVoice(patch: Partial<VoiceState>): void {
+    if (this.state.voice) this.set({ voice: { ...this.state.voice, ...patch } });
+  }
+
+  /** Words heard so far, while the owner is still speaking. */
+  voicePartial(heard: string): void {
+    if (this.state.voice?.phase === 'recording') this.patchVoice({ heard });
+  }
+
+  /** Recording stopped; the words are being worked out. `preparing`: the speech model is still downloading. */
+  voiceTranscribing(preparing = false): void {
+    if (this.state.voice) this.patchVoice({ phase: 'transcribing', preparing });
+  }
+
+  voiceLanguage(language: SpokenLanguage): void {
+    if (this.state.voice) this.patchVoice({ language });
+  }
+
+  voiceFailed(error: string): void {
+    if (this.state.voice) this.patchVoice({ phase: 'error', error, preparing: false });
+  }
+
+  /** The final words: ask the AI for the English answer. */
+  voiceHeard(heard: string): void {
+    const text = heard.replace(/\s+/g, ' ').trim();
+    if (!this.state.voice) return;
+    if (!text) {
+      this.voiceFailed('SARTHI did not catch any words. Press the microphone and speak again.');
+      return;
+    }
+    this.patchVoice({ heard: text, preparing: false });
+    this.voiceAsk();
+  }
+
+  /** Ask again with the same words (after an error, or for a different wording). */
+  voiceRetry(): void {
+    if (this.state.voice?.heard && this.state.phase === 'live') this.voiceAsk();
+  }
+
+  /** Stop and forget the spoken instruction. The suggested replies stay as they are. */
+  voiceCancel(): void {
+    this.voiceAbort?.abort();
+    this.voiceAbort = null;
+    if (this.state.voice) this.set({ voice: null });
+  }
+
+  private voiceAsk(): void {
+    const voice = this.state.voice;
+    if (!voice) return;
+    this.voiceAbort?.abort();
+    const abort = new AbortController();
+    this.voiceAbort = abort;
+    const current = () => this.voiceAbort === abort;
+    this.patchVoice({ phase: 'thinking', instruction: '', answer: '', error: null });
+    const user = buildVoiceUser({
+      mode: voice.mode,
+      transcript: this.state.transcript,
+      clientSaid: this.target?.focus || latestClientTurn(this.state.transcript).text || this.latestClientText,
+      original: voice.original,
+      heard: voice.heard,
+      language: voice.language,
+      knowledge: this.target?.knowledge,
+    });
+    let text = '';
+    void (async () => {
+      try {
+        const settings = await this.deps.getSettings();
+        if (!current()) return;
+        await this.deps.run(
+          'live',
+          { system: this.system, user, maxTokens: MAX_TOKENS.voice, signal: abort.signal },
+          settings,
+          {
+            onDelta: (t) => {
+              if (!current()) return;
+              text += t;
+              this.patchVoice(parseVoiceAnswer(text));
+            },
+            onProvider: () => {},
+          },
+        );
+        if (!current()) return;
+        const result = parseVoiceAnswer(text);
+        if (result.answer) this.patchVoice({ ...result, phase: 'done' });
+        else this.voiceFailed('The answer came back empty. Press Retry.');
+      } catch (error) {
+        if (!current()) return;
+        const message = errorMessage(error);
+        if (message) this.voiceFailed(message);
+      }
+    })();
+  }
+
   /** Save the transcript, then write the summary. Always resolves once the transcript is safe. */
   async end(): Promise<Meeting> {
     if (!this.meeting) throw new Error('No meeting is running.');
@@ -541,6 +653,7 @@ export class MeetingSession {
     this.suggestAbort?.abort();
     this.quickAbort?.abort();
     this.screenAbort?.abort();
+    this.voiceAbort?.abort();
 
     this.meeting = { ...this.meeting, endedAt: this.deps.now() };
     this.saveDraft();
