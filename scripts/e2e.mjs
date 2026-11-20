@@ -202,8 +202,8 @@ try {
   check(true, 'a Hindi answer typed in the copilot comes back in English');
 
   // A spoken Hindi instruction improves the Detailed reply; the replies stay as they were.
-  await copilot.getByRole('button', { name: 'Speak a change to the reply' }).click();
-  await copilot.getByText('Recording. Speak now.').waitFor();
+  await copilot.getByRole('button', { name: 'Speak an instruction' }).click();
+  await copilot.getByText('Listening to you. Mute yourself in the call first.').waitFor();
   check(true, 'the microphone button starts recording, shown clearly');
   await copilot.waitForTimeout(6000); // the recording is 5.5 s long
   const stopped = Date.now();
@@ -216,16 +216,18 @@ try {
   check(true, 'the spoken instruction gives an improved English reply');
   await copilot.getByText('You said · Hindi').waitFor({ timeout: 30000 });
   check(true, 'the spoken language is recognised as Hindi');
-  check(await copilot.getByText('Original detailed reply (unchanged)').isVisible(), 'the original reply is kept next to the new one');
+  check(await copilot.locator('.replies > .reply-voice:first-child').isVisible(), 'the new reply shows at the top, above the suggested replies');
+  await copilot.evaluate(() => document.querySelector('.reply-voice')?.scrollIntoView());
+  await shot('copilot-voice');
   check(await copilot.locator('.reply-detailed').getByText('Sure. I can have the first version ready by Friday').isVisible(), 'the suggested replies are not replaced');
-  await copilot.getByRole('button', { name: 'Speak a change to the reply' }).click();
+  await copilot.getByRole('button', { name: 'Speak an instruction' }).click();
   await copilot.waitForTimeout(3000);
   const again = Date.now();
   await copilot.getByRole('button', { name: 'Stop recording' }).click();
   await copilot.getByText('Understood:', { exact: false }).waitFor({ timeout: 30000 });
   console.log(`     second instruction: words and answer ${((Date.now() - again) / 1000).toFixed(1)} s after Stop`);
-  await copilot.getByRole('button', { name: 'Speak a change to the reply' }).click();
-  await copilot.getByText('Recording. Speak now.').waitFor();
+  await copilot.getByRole('button', { name: 'Speak an instruction' }).click();
+  await copilot.getByText('Listening to you. Mute yourself in the call first.').waitFor();
   await copilot.getByRole('button', { name: 'Cancel' }).click();
   await copilot.waitForFunction(() => !document.querySelector('.reply-voice') && !document.querySelector('.voice-mic-on'));
   check(true, 'a spoken instruction can be cancelled');

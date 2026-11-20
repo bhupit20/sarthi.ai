@@ -841,69 +841,7 @@ details > .follow-up {
   white-space: normal;
 }
 
-/* Spoken instructions: mode choice, microphone button, recording state, result. */
-.voice {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  padding-top: var(--space-3);
-  border-top: 1px solid var(--border);
-}
-
-.voice-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-}
-
-.voice-head h3 {
-  margin: 0;
-}
-
-.segmented {
-  display: inline-flex;
-  padding: 2px;
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  background: var(--inset);
-}
-
-.segment {
-  min-height: 32px;
-  padding: 0 var(--space-3);
-  border: none;
-  border-radius: 999px;
-  background: transparent;
-  color: var(--muted);
-  font: inherit;
-  font-size: var(--text-sm);
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.segment-on {
-  background: var(--surface);
-  color: var(--text);
-  box-shadow: 0 0 0 1px var(--border);
-}
-
-.segment:disabled {
-  cursor: default;
-}
-
-.voice-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-}
-
-.voice-row select {
-  flex: 1;
-  min-width: 0;
-}
+/* Spoken instructions: Speak button in the bottom bar, result above the replies. */
 
 .voice-mic {
   touch-action: none;
@@ -940,12 +878,6 @@ details > .follow-up {
   font-weight: 600;
 }
 
-.voice-partial {
-  margin: 0;
-  color: var(--muted);
-  font-style: italic;
-}
-
 .reply-voice {
   display: flex;
   flex-direction: column;
@@ -959,17 +891,6 @@ details > .follow-up {
   color: var(--muted);
 }
 
-.voice-original summary {
-  cursor: pointer;
-  font-size: var(--text-sm);
-  color: var(--muted);
-}
-
-.voice-original p {
-  margin: var(--space-1) 0 0;
-  font-size: var(--text-sm);
-}
-
 .voice-actions {
   display: flex;
   flex-wrap: wrap;
@@ -980,4 +901,10 @@ details > .follow-up {
   .voice-dot {
     animation: none;
   }
+}
+
+/* The copilot is narrow: the bottom bar drops the shortcut hint and the word "meeting". */
+.live-compact .actionbar kbd,
+.live-compact .wide-only {
+  display: none;
 }

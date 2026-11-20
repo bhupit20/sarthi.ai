@@ -36,11 +36,6 @@ export interface VoiceState {
   preparing?: boolean;
 }
 
-export const VOICE_MODES: Array<{ mode: VoiceMode; label: string }> = [
-  { mode: 'refine', label: 'Improve reply' },
-  { mode: 'translate', label: 'Translate' },
-];
-
 /** The longest instruction recorded at once (Whisper hears 30 seconds at a time). */
 export const MAX_VOICE_MS = 30_000;
 /** Shorter than this is a click, not an instruction. */

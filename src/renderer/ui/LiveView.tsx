@@ -1,11 +1,11 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { REFINE_LABELS, type RefineKind } from '../../core/meeting/prompts';
 import type { SessionState } from '../../core/meeting/session';
 import { isReplyStyle, REPLY_STYLES, STYLE_LABELS } from '../../core/meeting/styles';
 import { speakable } from '../../core/meeting/speech';
 import { PROVIDER_NAMES, type ReadAloudMode, type ReplyStyle, type Suggestions } from '../../core/shared/types';
 import { ScreenAsk } from './ScreenAsk';
-import { VoiceRefine } from './VoiceRefine';
+import { SpeakButton, VoicePanel } from './VoiceRefine';
 import type { TranscriberStatus } from '../audio/transcriber';
 import type { VoiceMode, VoiceTarget } from '../../core/meeting/voice';
 import { Icon } from './icons';
@@ -97,6 +97,9 @@ export function LiveView({ state, actions, status, compact = false, speech, voic
     transcriptEnd.current?.scrollIntoView?.({ block: 'nearest' });
   }, [state.transcript.length]);
 
+  const voiceStop = useCallback(() => actions.voiceStop?.(), [actions]);
+  const voiceCancel = useCallback(() => actions.voiceCancel?.(), [actions]);
+
   const submitRough = () => {
     const note = rough.trim();
     if (!note) {
@@ -176,6 +179,16 @@ export function LiveView({ state, actions, status, compact = false, speech, voic
           </select>
         </div>
         <div className="replies">
+          {state.voice && (
+            <VoicePanel
+              voice={state.voice}
+              model={voiceModel}
+              retry={() => actions.voiceRetry?.()}
+              close={voiceCancel}
+              copy={actions.copy}
+              readAloud={(text) => <ReadAloudButton text={text} label="the improved answer" speech={speech} actions={actions} />}
+            />
+          )}
           {state.prepared && (
             <article className="reply reply-prepared">
               <div className="reply-head">
@@ -262,22 +275,6 @@ export function LiveView({ state, actions, status, compact = false, speech, voic
             Translate
           </button>
         </div>
-        {actions.voiceStart && (
-          <VoiceRefine
-            voice={state.voice}
-            suggestions={state.suggestions}
-            model={voiceModel}
-            since={voiceSince}
-            actions={{
-              voiceStart: actions.voiceStart,
-              voiceStop: () => actions.voiceStop?.(),
-              voiceCancel: () => actions.voiceCancel?.(),
-              voiceRetry: () => actions.voiceRetry?.(),
-              copy: actions.copy,
-            }}
-            readAloud={(text) => <ReadAloudButton text={text} label="the improved answer" speech={speech} actions={actions} />}
-          />
-        )}
         {state.quickType && (
           <article className="reply reply-quick">
             <div className="reply-head">
@@ -301,9 +298,20 @@ export function LiveView({ state, actions, status, compact = false, speech, voic
         <button className="btn btn-primary" onClick={actions.suggestNow}>
           Suggest now <kbd>⌘⇧↵</kbd>
         </button>
-        <button className="btn" onClick={actions.end}>
+        {actions.voiceStart && (
+          <SpeakButton
+            recording={state.voice?.phase === 'recording'}
+            busy={state.voice?.phase === 'transcribing' || state.voice?.phase === 'thinking'}
+            since={voiceSince}
+            // The Detailed reply is changed; with no replies yet, one is written from the instruction.
+            start={() => actions.voiceStart?.('refine', 'detailed')}
+            stop={voiceStop}
+            cancel={voiceCancel}
+          />
+        )}
+        <button className="btn" onClick={actions.end} aria-label="End meeting">
           <Icon name="stop" size={16} />
-          End meeting
+          End<span className="wide-only"> meeting</span>
         </button>
       </div>
 
