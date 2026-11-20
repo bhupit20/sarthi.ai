@@ -60,6 +60,8 @@ const app = await electron.launch({
     SARTHI_TEST_CALL_AUDIO: resolve('tests/fixtures/jfk-16k.wav'),
     // "इस जवाब को थोड़ा टेक्निकल बनाओ और बताओ कि पहले मौजूदा विज़िट मॉड्यूल चेक करेंगे।" (macOS voice Lekha)
     SARTHI_TEST_VOICE_AUDIO: resolve('tests/fixtures/hindi-instruction-16k.wav'),
+    // A small Laravel + Flutter project (with a sample .env and vendor/ that must be left out).
+    SARTHI_TEST_PROJECT_DIR: resolve('tests/fixtures/sample-project'),
     SARTHI_TEST_MODELS: models,
     SARTHI_TEST_CALL_TITLES: callTitles,
   },
@@ -317,6 +319,35 @@ try {
     await sizeWindow('dashboard', width, 820);
     await dash.waitForTimeout(200);
     check(await fits(dash), `Analytics fits ${width}px without sideways scrolling`);
+  }
+  // Projects: a folder is read and indexed, frameworks found, code searchable with file and line.
+  await sizeWindow('dashboard', 1280, 820);
+  await dash.getByRole('button', { name: 'Projects', exact: true }).click();
+  await dash.getByRole('button', { name: 'New project' }).click();
+  await dash.getByLabel('Project name').fill('FacilityMate');
+  await dash.getByLabel('Client', { exact: true }).selectOption({ label: 'Acme Co' });
+  await dash.getByRole('button', { name: 'Create project' }).click();
+  await dash.getByRole('button', { name: 'Choose folder' }).click();
+  await dash.getByText(/8 files · \d+ code items/).waitFor({ timeout: 30000 });
+  check(true, 'a project folder is read and indexed (secrets and vendor left out)');
+  check(await dash.getByText(/Acme Co · (Laravel, Flutter|Flutter, Laravel)/).isVisible(), 'Laravel and Flutter are recognised');
+  await dash.getByLabel('What to look for').fill('visit controller');
+  await dash.getByLabel('What to look for').press('Enter');
+  await dash.getByText('app/Http/Controllers/VisitController.php:7').first().waitFor();
+  check(true, 'a Laravel controller is found by name, with file and line');
+  await dash.getByLabel('What to look for').fill('diffInMinutes');
+  await dash.getByLabel('What to look for').press('Enter');
+  await dash.getByText('app/Http/Controllers/VisitController.php:18').first().waitFor();
+  check(true, 'exact code search finds the line');
+  await dash.getByLabel('What to look for').fill('VendorThing');
+  await dash.getByLabel('What to look for').press('Enter');
+  await dash.getByText('Nothing found in this project’s code.').waitFor();
+  check(true, 'dependencies are not indexed');
+  await shot('project-1280');
+  for (const width of [900, 1280]) {
+    await sizeWindow('dashboard', width, 820);
+    await dash.waitForTimeout(200);
+    check(await fits(dash), `Projects fits ${width}px without sideways scrolling`);
   }
   check(errors.length === 0, `no page errors${errors.length ? ': ' + errors.slice(0, 3).join(' | ') : ''}`);
 } catch (error) {

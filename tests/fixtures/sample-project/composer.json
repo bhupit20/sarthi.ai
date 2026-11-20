@@ -1,0 +1,4 @@
+{
+  "name": "sample/facility",
+  "require": { "laravel/framework": "^11.0" }
+}

@@ -10,13 +10,14 @@ import { DocumentsView } from '../ui/DocumentsView';
 import { extractText } from '../lib/extract';
 import { Icon, type IconName } from '../ui/icons';
 import { PracticeView } from '../ui/PracticeView';
+import { ProjectsView } from '../ui/ProjectsView';
 import { ConfirmProvider } from '../ui/ui';
 import { HomeView } from './HomeView';
 import { LiveScreen } from './LiveScreen';
 import type { Services } from './services';
 import { SettingsView } from './SettingsView';
 
-export type View = 'home' | 'live' | 'clients' | 'documents' | 'answers' | 'practice' | 'analytics' | 'settings';
+export type View = 'home' | 'live' | 'clients' | 'projects' | 'documents' | 'answers' | 'practice' | 'analytics' | 'settings';
 
 const NAV: Array<{ group: string; items: Array<{ view: View; label: string; icon: IconName }> }> = [
   {
@@ -30,6 +31,7 @@ const NAV: Array<{ group: string; items: Array<{ view: View; label: string; icon
     group: 'Memory',
     items: [
       { view: 'clients', label: 'Clients', icon: 'users' },
+      { view: 'projects', label: 'Projects', icon: 'code' },
       { view: 'documents', label: 'Documents', icon: 'fileText' },
       { view: 'answers', label: 'Answers', icon: 'message' },
       { view: 'practice', label: 'Practice', icon: 'book' },
@@ -185,6 +187,11 @@ export function App({ services }: { services: Services }) {
           {view === 'clients' && (
             <main>
               <ClientsView deps={services.deps} onStartMeeting={() => setView('home')} />
+            </main>
+          )}
+          {view === 'projects' && (
+            <main>
+              <ProjectsView db={services.deps.db} api={sarthi()} />
             </main>
           )}
           {view === 'documents' && (
