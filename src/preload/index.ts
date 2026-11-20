@@ -27,6 +27,19 @@ const api: SarthiApi = {
     onState: (listener) => listen(CHANNELS.callsState, listener),
     notify: (title, body) => ipcRenderer.send(CHANNELS.callsNotify, title, body),
   },
+  projects: {
+    pickFolder: () => ipcRenderer.invoke(CHANNELS.projectsPickFolder),
+    pickZip: () => ipcRenderer.invoke(CHANNELS.projectsPickZip),
+    read: (jobId, source, rules) => ipcRenderer.invoke(CHANNELS.projectsRead, jobId, source, rules),
+    onBatch: (listener) => listen(CHANNELS.projectsBatch, listener),
+    cancel: (jobId) => ipcRenderer.send(CHANNELS.projectsCancel, jobId),
+  },
+  github: {
+    status: () => ipcRenderer.invoke(CHANNELS.githubStatus),
+    setToken: (token) => ipcRenderer.invoke(CHANNELS.githubSetToken, token),
+    repos: () => ipcRenderer.invoke(CHANNELS.githubRepos),
+    branches: (repo) => ipcRenderer.invoke(CHANNELS.githubBranches, repo),
+  },
   speech: {
     say: (text, wordsPerMinute) => ipcRenderer.send(CHANNELS.speechSay, text, wordsPerMinute),
     stop: () => ipcRenderer.send(CHANNELS.speechStop),

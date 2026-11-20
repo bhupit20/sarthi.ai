@@ -7,6 +7,7 @@ import { DEFAULT_SETTINGS } from '../../../src/core/shared/defaults';
 import type { PreparedAnswer } from '../../../src/core/meeting/prepared';
 import type { Client, Job, Settings } from '../../../src/core/shared/types';
 import { newId, openDb, type Db } from '../../../src/core/storage/db';
+import { planIndex } from '../../../src/core/project/indexer';
 
 interface Call {
   job: Job;
@@ -654,6 +655,38 @@ describe('MeetingSession', () => {
     // A late answer after cancelling changes nothing.
     calls[1]!.cb.onDelta('ANSWER: late');
     expect(session.getState().voice).toBeNull();
+  });
+
+  it('answers technical questions with this client\'s project code, never another client\'s', async () => {
+    const mk = (id: string, clientId: string, name: string) => ({
+      id, clientId, name, description: '', frameworks: ['laravel' as const], exclude: { dirs: [], patterns: [] }, createdAt: 1,
+      sources: [{ id: 's', kind: 'folder' as const, label: name, status: 'ready' as const, syncedAt: 1, files: 1, symbols: 1, skipped: 0 }],
+    });
+    const visit = '<?php\nclass VisitController {\n  public function end(Visit $visit) {\n    $visit->duration_minutes = $visit->started_at->diffInMinutes(now());\n  }\n}';
+    const fm = mk('fm', client.id, 'FacilityMate');
+    await db.saveProject(fm);
+    await db.applyIndex('fm', 's', planIndex(fm, 's', [{ path: 'app/Http/Controllers/VisitController.php', text: visit, size: visit.length, hash: 'a' }], new Map()));
+    const other = { id: newId(), name: 'Other Co', notes: '', importedNotes: '', meetCodes: [], createdAt: 1 };
+    await db.saveClient(other);
+    const secret = mk('sp', other.id, 'SecretApp');
+    await db.saveProject(secret);
+    const code = '<?php\nclass VisitDurationSecret { function visit_duration_end() {} }';
+    await db.applyIndex('sp', 's', planIndex(secret, 's', [{ path: 'app/VisitDurationSecret.php', text: code, size: code.length, hash: 'b' }], new Map()));
+
+    // The project index is read when the meeting starts.
+    const fake = fakeRun();
+    session = new MeetingSession({ db, getSettings: async () => settings, getProfile: async () => ({ text: '' }), run: fake.run, now: () => Date.now() });
+    await session.start(client.id, '');
+    session.addSpeech('client', 'How do you calculate the visit duration when a visit ends?');
+    await settle();
+    const ask = fake.calls[0]!;
+    expect(ask.req.system).toContain("## This client's software (I have its source code)\n- FacilityMate. Built with Laravel.");
+    expect(ask.req.user).toContain("From this client's project code");
+    expect(ask.req.user).toContain('app/Http/Controllers/VisitController.php:1-6');
+    expect(ask.req.user).toContain('diffInMinutes');
+    expect(ask.req.user).not.toContain('VisitDurationSecret');
+    expect(ask.req.system).not.toContain('SecretApp');
+    expect(session.getState().codeSources).toEqual(['app/Http/Controllers/VisitController.php:2']);
   });
 
   it('notifies subscribers of every change', async () => {

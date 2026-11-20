@@ -160,6 +160,11 @@ export function LiveView({ state, actions, status, compact = false, speech, voic
         {state.sources.length > 0 && (hasReplies || state.suggesting) && (
           <p className="sources">From your documents: {state.sources.join(', ')}</p>
         )}
+        {state.codeSources?.length > 0 && (hasReplies || state.suggesting) && (
+          <p className="sources" title={state.codeSources.join('\n')}>
+            From your code: {state.codeSources.map((src) => src.split('/').pop()).join(', ')}
+          </p>
+        )}
         <div className="style-row">
           <label className="field-label" htmlFor="reply-style">
             Style

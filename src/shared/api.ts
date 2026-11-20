@@ -1,6 +1,8 @@
 import type { RefineKind } from '../core/meeting/prompts';
 import type { DetectedCall } from '../core/audio/calls';
 import type { VoiceMode, VoiceTarget } from '../core/meeting/voice';
+import type { ExcludeRules } from '../core/project/files';
+import type { IncomingFile } from '../core/project/indexer';
 import type { Job, ProviderId, ReplyStyle, Settings } from '../core/shared/types';
 import type { WireError } from './wire';
 
@@ -78,6 +80,26 @@ export interface SarthiApi {
     /** A Mac notification; clicking it shows the dashboard. */
     notify(title: string, body: string): void;
   };
+  projects: {
+    /** The macOS folder picker; the chosen folder may then be read. */
+    pickFolder(): Promise<{ path: string } | null>;
+    pickZip(): Promise<{ path: string; name: string } | null>;
+    /** Read a source; files arrive through onBatch with the same job id. Only reads. */
+    read(
+      jobId: string,
+      source: { kind: 'folder' | 'zip'; path: string } | { kind: 'github'; repo: string; branch: string },
+      rules: ExcludeRules,
+    ): Promise<{ summary?: { files: number; skipped: Record<string, number> }; error?: string }>;
+    onBatch(listener: (batch: { jobId: string; files: IncomingFile[] }) => void): () => void;
+    cancel(jobId: string): void;
+  };
+  github: {
+    status(): Promise<{ connected: boolean; login?: string; error?: string }>;
+    /** Checks the token with GitHub, then stores it encrypted. '' disconnects. */
+    setToken(token: string): Promise<{ connected?: boolean; login?: string; error?: string }>;
+    repos(): Promise<{ repos?: Array<{ fullName: string; private: boolean; defaultBranch: string }>; error?: string }>;
+    branches(repo: string): Promise<{ branches?: string[]; error?: string }>;
+  };
   speech: {
     /** Read text aloud with the Mac's own voice (words per minute). A new text stops the one being read. */
     say(text: string, wordsPerMinute: number): void;
@@ -136,6 +158,15 @@ export const CHANNELS = {
   callsWatch: 'calls:watch',
   callsState: 'calls:state',
   callsNotify: 'calls:notify',
+  projectsPickFolder: 'projects:pickFolder',
+  projectsPickZip: 'projects:pickZip',
+  projectsRead: 'projects:read',
+  projectsBatch: 'projects:batch',
+  projectsCancel: 'projects:cancel',
+  githubStatus: 'github:status',
+  githubSetToken: 'github:setToken',
+  githubRepos: 'github:repos',
+  githubBranches: 'github:branches',
   speechSay: 'speech:say',
   speechStop: 'speech:stop',
   speechState: 'speech:state',

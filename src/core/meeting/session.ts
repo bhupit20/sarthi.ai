@@ -7,6 +7,8 @@ import { buildVoiceUser, parseVoiceAnswer, type SpokenLanguage, type VoiceMode, 
 import type { Meeting, Profile, ProviderId, ReplyStyle, Settings, Suggestions, TranscriptLine } from '../shared/types';
 import { newId, type Db } from '../storage/db';
 import { KnowledgeIndex, formatPassages } from '../knowledge/search';
+import { projectOutline } from '../project/indexer';
+import { CodeIndex, evidenceSources, formatEvidence } from '../project/search';
 import { parseReview } from '../memory/review';
 import { LIMITS } from '../shared/defaults';
 import { analyseIntent, intentGuidance, intentLabels } from './intent';
@@ -49,6 +51,8 @@ export interface SessionState {
   replyMs: number | null;
   /** Documents whose passages were sent with the current replies. */
   sources: string[];
+  /** Project code sent with the current replies, as "path:line". */
+  codeSources: string[];
   /** The client's words are also shown in simple Hindi. */
   hindi: boolean;
   /** The latest question about a screenshot. The picture itself is never kept. */
@@ -157,6 +161,7 @@ const INITIAL: SessionState = {
   style: 'natural',
   replyMs: null,
   sources: [],
+  codeSources: [],
   screen: null,
   hindi: false,
   voice: null,
@@ -170,6 +175,9 @@ interface ReplyTarget {
   /** Matching passages from the owner's documents, ready for the prompt. */
   knowledge: string;
   sources: string[];
+  /** Matching code from this client's projects, ready for the prompt. */
+  code: string;
+  codeSources: string[];
 }
 
 /** One meeting from start to saved summary. Knows nothing about the UI or Chrome. */
@@ -192,6 +200,8 @@ export class MeetingSession {
   private target: ReplyTarget | null = null;
   private memory: Memory | null = null;
   private knowledge = new KnowledgeIndex([]);
+  /** This client's project code only, loaded when the meeting starts (never searched from disk during the call). */
+  private code = new CodeIndex([]);
   /** The client words the last automatic request answered, so the same words are not answered twice. */
   private lastAsked = '';
   /** What the Mac is reading aloud (or just read), so it is not taken for speech. */
@@ -228,14 +238,19 @@ export class MeetingSession {
   }
 
   private async begin(meeting: Meeting): Promise<void> {
-    const [loaded, settings, passages] = await Promise.all([
+    const [loaded, settings, passages, code, projects] = await Promise.all([
       loadMemory(this.deps, meeting),
       this.deps.getSettings(),
       // Documents for every client plus this client's own: never another client's.
       this.deps.db.passagesFor(meeting.clientId).catch(() => []),
+      // Code of this client's projects only.
+      this.deps.db.codeFor(meeting.clientId).catch(() => ({ chunks: [], symbols: [] })),
+      this.deps.db.listProjects(meeting.clientId).catch(() => []),
     ]);
     this.knowledge = new KnowledgeIndex(passages);
-    const memory: Memory = { ...loaded, style: settings.replyStyle, instructions: settings.customInstructions };
+    this.code = new CodeIndex(code.chunks, code.symbols);
+    const outlines = projects.map((p) => projectOutline(p, code.symbols.filter((sym) => sym.projectId === p.id)));
+    const memory: Memory = { ...loaded, style: settings.replyStyle, instructions: settings.customInstructions, projects: outlines };
     this.memory = memory;
     this.meeting = meeting;
     this.system = buildSystem(memory);
@@ -366,13 +381,17 @@ export class MeetingSession {
     const focus = turn.text || this.latestClientText;
     const intent = analyseIntent(focus, turn.previous);
     // A follow-up ("And for mobile?") is searched together with what it follows.
-    const hits = this.knowledge.search(intent.followUp && turn.previous ? `${turn.previous} ${focus}` : focus);
+    const query = intent.followUp && turn.previous ? `${turn.previous} ${focus}` : focus;
+    const hits = this.knowledge.search(query);
+    const codeHits = this.code.search(query, 4);
     return {
       focus,
       guidance: intentGuidance(intent, turn.previous),
       labels: intentLabels(intent),
       knowledge: formatPassages(hits, LIMITS.knowledgeChars),
       sources: [...new Set(hits.map((h) => h.passage.docName))],
+      code: formatEvidence(codeHits, LIMITS.codeChars),
+      codeSources: evidenceSources(codeHits),
     };
   }
 
@@ -413,12 +432,14 @@ export class MeetingSession {
       refining: refine ?? null,
       replyMs: null,
       sources: target.sources,
+      codeSources: target.codeSources,
     });
 
     const transcript = this.state.transcript;
     const user = buildSuggestUser(transcript, target.focus, {
       guidance: target.guidance,
       knowledge: target.knowledge,
+      code: target.code,
       hindi: this.state.hindi,
       refine: refine ? { kind: refine, current } : undefined,
     });
@@ -612,7 +633,7 @@ export class MeetingSession {
       original: voice.original,
       heard: voice.heard,
       language: voice.language,
-      knowledge: this.target?.knowledge,
+      knowledge: [this.target?.knowledge, this.target?.code].filter(Boolean).join('\n\n'),
     });
     let text = '';
     void (async () => {

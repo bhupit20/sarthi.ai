@@ -50,6 +50,8 @@ export const LIMITS = {
   clientNotesChars: 4000,
   /** Document passages sent with one reply request. */
   knowledgeChars: 2400,
+  /** Project code sent with one reply request. */
+  codeChars: 3200,
 };
 
 /** If a provider has not started answering after this long, try the next one. */

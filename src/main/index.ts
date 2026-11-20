@@ -5,6 +5,7 @@ import {
   Notification,
   protocol,
   desktopCapturer,
+  dialog,
   globalShortcut,
   ipcMain,
   safeStorage,
@@ -25,6 +26,8 @@ import { extractWordText } from './extract';
 import { CallWatcher } from './calls';
 import { macVoice, silentVoice, Speaker } from './speech';
 import { KeyStore, type Cipher } from './secrets';
+import { ApprovedFolders, githubBranches, githubRepos, githubUser, readFolder, readGitHub, readZip, type ReadSummary } from './projects';
+import type { ExcludeRules } from '../core/project/files';
 
 const TEST = process.env.SARTHI_TEST === '1';
 if (process.env.SARTHI_USER_DATA) app.setPath('userData', process.env.SARTHI_USER_DATA);
@@ -260,6 +263,97 @@ app.whenReady().then(() => {
   });
   ipcMain.on(CHANNELS.speechStop, () => speaker.stop());
   app.on('before-quit', () => speaker.stop());
+  // Projects: reading code from a folder the owner chose, a ZIP or GitHub.
+  // Only paths picked in a macOS dialog can be read; the GitHub token never
+  // leaves this process.
+  const approved = new ApprovedFolders(join(app.getPath('userData'), 'approved-folders.json'));
+  const pickedZips = new Set<string>();
+  const github = new KeyStore<'github'>(join(app.getPath('userData'), 'github.json'), TEST ? testCipher : safeStorage, ['github']);
+  const githubOptions = () => ({ token: github.get('github'), fetchFn: net.fetch.bind(net) as unknown as typeof fetch });
+  const readJobs = new Map<string, AbortController>();
+  const failure = (error: unknown) => ({ error: error instanceof Error ? error.message : 'Something went wrong.' });
+  const cleanRules = (rules: unknown): ExcludeRules => {
+    const r = (rules ?? {}) as Partial<ExcludeRules>;
+    const list = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string').slice(0, 200) : []);
+    return { dirs: list(r.dirs), patterns: list(r.patterns) };
+  };
+
+  ipcMain.handle(CHANNELS.projectsPickFolder, async () => {
+    const chosen = TEST
+      ? process.env.SARTHI_TEST_PROJECT_DIR
+      : (await dialog.showOpenDialog({ title: 'Choose the project folder', properties: ['openDirectory'], buttonLabel: 'Use this folder' })).filePaths[0];
+    if (!chosen) return null;
+    approved.add(chosen);
+    return { path: chosen };
+  });
+  ipcMain.handle(CHANNELS.projectsPickZip, async () => {
+    const chosen = TEST
+      ? process.env.SARTHI_TEST_PROJECT_ZIP
+      : (await dialog.showOpenDialog({ title: 'Choose the project ZIP', properties: ['openFile'], filters: [{ name: 'ZIP archive', extensions: ['zip'] }] })).filePaths[0];
+    if (!chosen) return null;
+    pickedZips.add(chosen);
+    return { path: chosen, name: chosen.split('/').pop() ?? 'project.zip' };
+  });
+  ipcMain.handle(CHANNELS.projectsRead, async (event, jobId: unknown, source: unknown, rules: unknown) => {
+    const id = String(jobId);
+    const src = (source ?? {}) as { kind?: string; path?: string; repo?: string; branch?: string };
+    const abort = new AbortController();
+    readJobs.set(id, abort);
+    const onBatch = (files: unknown[]) => event.sender.send(CHANNELS.projectsBatch, { jobId: id, files });
+    try {
+      let summary: ReadSummary;
+      if (src.kind === 'folder' && src.path && approved.allows(src.path)) summary = await readFolder(src.path, cleanRules(rules), onBatch, abort.signal);
+      else if (src.kind === 'zip' && src.path && pickedZips.has(src.path)) summary = await readZip(src.path, cleanRules(rules), onBatch, abort.signal);
+      else if (src.kind === 'github' && src.repo && src.branch) {
+        if (!github.get('github')) throw new Error('Connect GitHub first: paste a read-only token in Projects.');
+        summary = await readGitHub(src.repo, src.branch, cleanRules(rules), onBatch, githubOptions(), abort.signal);
+      } else if (src.kind === 'folder' || src.kind === 'zip') {
+        throw new Error('Choose the folder or ZIP again, so SARTHI is allowed to read it.');
+      } else throw new Error('Unknown project source.');
+      return { summary };
+    } catch (error) {
+      return failure(error);
+    } finally {
+      readJobs.delete(id);
+    }
+  });
+  ipcMain.on(CHANNELS.projectsCancel, (_e, jobId: unknown) => readJobs.get(String(jobId))?.abort());
+  ipcMain.handle(CHANNELS.githubStatus, async () => {
+    if (!github.get('github')) return { connected: false };
+    try {
+      return { connected: true, login: await githubUser(githubOptions()) };
+    } catch (error) {
+      return { connected: true, ...failure(error) };
+    }
+  });
+  ipcMain.handle(CHANNELS.githubSetToken, async (_e, token: unknown) => {
+    const value = String(token ?? '').trim();
+    if (!value) {
+      github.set('github', '');
+      return { connected: false };
+    }
+    try {
+      const login = await githubUser({ token: value, fetchFn: githubOptions().fetchFn });
+      github.set('github', value);
+      return { connected: true, login };
+    } catch (error) {
+      return failure(error);
+    }
+  });
+  ipcMain.handle(CHANNELS.githubRepos, async () => {
+    try {
+      return { repos: await githubRepos(githubOptions()) };
+    } catch (error) {
+      return failure(error);
+    }
+  });
+  ipcMain.handle(CHANNELS.githubBranches, async (_e, repo: unknown) => {
+    try {
+      return { branches: await githubBranches(String(repo), githubOptions()) };
+    } catch (error) {
+      return failure(error);
+    }
+  });
   // Only a mailto: link built here, from text: the window cannot open other links this way.
   ipcMain.on(CHANNELS.mailCompose, (_e, subject: unknown, body: unknown) => {
     const text = (v: unknown, max: number) => String(v ?? '').slice(0, max);
