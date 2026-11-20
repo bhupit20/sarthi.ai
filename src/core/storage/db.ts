@@ -1,5 +1,6 @@
 import { openDB, type IDBPDatabase } from 'idb';
 import type { Client, KnowledgeChunk, KnowledgeDoc, Meeting, ReviewItem } from '../shared/types';
+import { fileId as fileIdOf, type IndexPlan, type Project, type StoredChunk, type StoredFile, type StoredSymbol } from '../project/indexer';
 
 export interface Db {
   listClients(): Promise<Client[]>;
@@ -33,7 +34,23 @@ export interface Db {
    * dismissed is kept.
    */
   replaceProposals(meetingId: string, items: ReviewItem[]): Promise<void>;
-  exportAll(): Promise<{ clients: Client[]; meetings: Meeting[]; documents: KnowledgeDoc[]; passages: KnowledgeChunk[]; review: ReviewItem[] }>;
+  exportAll(): Promise<{ clients: Client[]; meetings: Meeting[]; documents: KnowledgeDoc[]; passages: KnowledgeChunk[]; review: ReviewItem[]; projects: Project[] }>;
+  /** A client's projects. Code is only ever read through one client. */
+  listProjects(clientId: string): Promise<Project[]>;
+  getProject(id: string): Promise<Project | undefined>;
+  saveProject(project: Project): Promise<void>;
+  /** The project and everything indexed from it. */
+  deleteProject(id: string): Promise<void>;
+  /** Removes one source and its indexed files. */
+  deleteProjectSource(projectId: string, sourceId: string): Promise<void>;
+  /** path → content hash of what is indexed from one source, to index only what changed. */
+  sourceHashes(projectId: string, sourceId: string): Promise<Map<string, string>>;
+  /** Store new and changed files and remove deleted ones, in one transaction. */
+  applyIndex(projectId: string, sourceId: string, plan: Pick<IndexPlan, 'upserts' | 'deleted'>): Promise<void>;
+  /** The code index of one client's projects: never another client's. */
+  codeFor(clientId: string): Promise<{ chunks: StoredChunk[]; symbols: StoredSymbol[] }>;
+  /** The files of one project of one client (for exact search). Empty when the project is another client's. */
+  projectFiles(clientId: string, projectId: string): Promise<StoredFile[]>;
   deleteAll(): Promise<void>;
 }
 
@@ -42,7 +59,7 @@ export function newId(): string {
 }
 
 export async function openDb(name = 'meet-reply-assistant'): Promise<Db> {
-  const idb: IDBPDatabase = await openDB(name, 3, {
+  const idb: IDBPDatabase = await openDB(name, 4, {
     upgrade(db, oldVersion) {
       if (oldVersion < 1) {
         db.createObjectStore('clients', { keyPath: 'id' });
@@ -62,10 +79,22 @@ export async function openDb(name = 'meet-reply-assistant'): Promise<Db> {
         review.createIndex('clientId', 'clientId');
         review.createIndex('meetingId', 'meetingId');
       }
+      // Version 4 only adds projects and their code index.
+      if (oldVersion < 4) {
+        db.createObjectStore('projects', { keyPath: 'id' }).createIndex('clientId', 'clientId');
+        for (const name of ['projectFiles', 'codeChunks', 'codeSymbols']) {
+          const store = db.createObjectStore(name, { keyPath: 'id' });
+          store.createIndex('clientId', 'clientId');
+          store.createIndex('projectId', 'projectId');
+          store.createIndex('source', ['projectId', 'sourceId']);
+          if (name !== 'projectFiles') store.createIndex('fileId', 'fileId');
+        }
+      }
     },
   });
 
-  const STORES = ['clients', 'meetings', 'documents', 'chunks', 'review'] as const;
+  const STORES = ['clients', 'meetings', 'documents', 'chunks', 'review', 'projects', 'projectFiles', 'codeChunks', 'codeSymbols'] as const;
+  const CODE_STORES = ['projectFiles', 'codeChunks', 'codeSymbols'] as const;
 
   const allClients = () => idb.getAll('clients') as Promise<Client[]>;
 
@@ -82,7 +111,7 @@ export async function openDb(name = 'meet-reply-assistant'): Promise<Db> {
       const tx = idb.transaction([...STORES], 'readwrite');
       await tx.objectStore('clients').delete(id);
       // The client's meetings and documents go with it; documents for every client stay.
-      for (const store of ['meetings', 'documents', 'chunks', 'review'] as const) {
+      for (const store of ['meetings', 'documents', 'chunks', 'review', 'projects', ...CODE_STORES] as const) {
         const keys = await tx.objectStore(store).index('clientId').getAllKeys(id);
         await Promise.all(keys.map((k) => tx.objectStore(store).delete(k)));
       }
@@ -171,7 +200,71 @@ export async function openDb(name = 'meet-reply-assistant'): Promise<Db> {
         meetings: (await idb.getAll('meetings')) as Meeting[],
         documents: (await idb.getAll('documents')) as KnowledgeDoc[],
         passages: (await idb.getAll('chunks')) as KnowledgeChunk[],
+        // Project settings only: the code itself stays in its source.
+        projects: (await idb.getAll('projects')) as Project[],
       };
+    },
+    async listProjects(clientId) {
+      const projects = (await idb.getAllFromIndex('projects', 'clientId', clientId)) as Project[];
+      return projects.filter((p) => p.clientId === clientId).sort((a, b) => a.name.localeCompare(b.name));
+    },
+    getProject: (id) => idb.get('projects', id),
+    async saveProject(project) {
+      if (!project.clientId) throw new Error('A project must belong to a client.');
+      await idb.put('projects', project);
+    },
+    async deleteProject(id) {
+      const tx = idb.transaction(['projects', ...CODE_STORES], 'readwrite');
+      await tx.objectStore('projects').delete(id);
+      for (const store of CODE_STORES) {
+        const keys = await tx.objectStore(store).index('projectId').getAllKeys(id);
+        await Promise.all(keys.map((k) => tx.objectStore(store).delete(k)));
+      }
+      await tx.done;
+    },
+    async deleteProjectSource(projectId, sourceId) {
+      const tx = idb.transaction(['projects', ...CODE_STORES], 'readwrite');
+      for (const store of CODE_STORES) {
+        const keys = await tx.objectStore(store).index('source').getAllKeys([projectId, sourceId]);
+        await Promise.all(keys.map((k) => tx.objectStore(store).delete(k)));
+      }
+      const project = (await tx.objectStore('projects').get(projectId)) as Project | undefined;
+      if (project) await tx.objectStore('projects').put({ ...project, sources: project.sources.filter((s) => s.id !== sourceId) });
+      await tx.done;
+    },
+    async sourceHashes(projectId, sourceId) {
+      const files = (await idb.getAllFromIndex('projectFiles', 'source', [projectId, sourceId])) as StoredFile[];
+      return new Map(files.map((f) => [f.path, f.hash]));
+    },
+    async applyIndex(projectId, sourceId, plan) {
+      const tx = idb.transaction([...CODE_STORES], 'readwrite');
+      const changed = [...plan.deleted.map((path) => fileIdOf(projectId, sourceId, path)), ...plan.upserts.map((u) => u.file.id)];
+      // Old chunks and symbols of changed or deleted files go first.
+      for (const id of changed) {
+        await tx.objectStore('projectFiles').delete(id);
+        for (const store of ['codeChunks', 'codeSymbols'] as const) {
+          const keys = await tx.objectStore(store).index('fileId').getAllKeys(id);
+          await Promise.all(keys.map((k) => tx.objectStore(store).delete(k)));
+        }
+      }
+      for (const u of plan.upserts) {
+        await tx.objectStore('projectFiles').put(u.file);
+        await Promise.all(u.chunks.map((c) => tx.objectStore('codeChunks').put(c)));
+        await Promise.all(u.symbols.map((sym) => tx.objectStore('codeSymbols').put(sym)));
+      }
+      await tx.done;
+    },
+    async codeFor(clientId) {
+      if (!clientId) return { chunks: [], symbols: [] };
+      // Read by client, then checked again: a record of another client can never pass.
+      const chunks = ((await idb.getAllFromIndex('codeChunks', 'clientId', clientId)) as StoredChunk[]).filter((c) => c.clientId === clientId);
+      const symbols = ((await idb.getAllFromIndex('codeSymbols', 'clientId', clientId)) as StoredSymbol[]).filter((c) => c.clientId === clientId);
+      return { chunks, symbols };
+    },
+    async projectFiles(clientId, projectId) {
+      const project = (await idb.get('projects', projectId)) as Project | undefined;
+      if (!clientId || !project || project.clientId !== clientId) return [];
+      return ((await idb.getAllFromIndex('projectFiles', 'projectId', projectId)) as StoredFile[]).filter((f) => f.clientId === clientId);
     },
     async deleteAll() {
       const tx = idb.transaction([...STORES], 'readwrite');
