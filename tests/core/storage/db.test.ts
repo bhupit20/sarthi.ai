@@ -72,7 +72,7 @@ describe('db', () => {
     expect(out.meetings).toHaveLength(1);
     expect(JSON.stringify(out)).not.toContain('"keys"');
     await db.deleteAll();
-    expect(await db.exportAll()).toEqual({ clients: [], meetings: [], documents: [], passages: [], review: [] });
+    expect(await db.exportAll()).toEqual({ clients: [], meetings: [], documents: [], passages: [], review: [], projects: [] });
   });
 
   const doc = (name: string, clientId: string, addedAt = 1) => ({
