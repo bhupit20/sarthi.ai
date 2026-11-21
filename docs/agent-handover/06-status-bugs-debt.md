@@ -66,8 +66,8 @@
 - Leftover types from the Chrome extension in `src/core/shared/types.ts`:
   `CaptionEvent`, `ContentMessage`, `PanelMessage`, `ShareSurface`; setting
   `googleClientId` (Google Drive/Calendar import was in the extension, not
-  wired in the desktop app); `Settings.myMeetName` is only used for summary
-  wording.
+  wired in the desktop app); `Settings.myMeetName` (a Meet-era setting) is now
+  only used to sign the follow-up email draft.
 - `Settings.keys` exists in renderer settings but real keys live in main;
   `remoteRun` strips them. Keep it that way.
 - `session.ts` (~700 lines) and `prompts.ts` are large; split carefully only
