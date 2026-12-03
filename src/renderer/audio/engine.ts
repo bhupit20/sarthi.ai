@@ -1,6 +1,7 @@
 import { cleanTranscript } from '../../core/audio/transcript';
 import { micOnlyWarning } from '../../core/audio/watch';
 import { VoiceDetector, type Utterance } from '../../core/audio/vad';
+import type { DiagSink } from '../../core/diagnostics/diagnostics';
 import type { Transcriber, TranscriberStatus } from './transcriber';
 
 export type Source = 'client' | 'me';
@@ -31,15 +32,34 @@ export interface EngineOptions {
   checkCallPermission?(): Promise<boolean>;
   /** Someone started or stopped speaking, before the words are transcribed. */
   onVoice?(source: Source): void;
+  /** Counts and timings for the diagnostics report (never audio or words). */
+  diag?: DiagSink;
 }
 
 const RATE = 16000;
 const FRAME = 320; // 20 ms at 16 kHz
+/** Waits between attempts to get an audio source back, then every 30 s, up to MAX_RECONNECTS in a row. */
+const RECONNECT_WAITS_MS = [1000, 3000, 8000, 20_000];
+const RECONNECT_EVERY_MS = 30_000;
+const MAX_RECONNECTS = 12;
+/** An audio device change is acted on once things have settled, and at most this often. */
+const DEVICE_CHANGE_SETTLE_MS = 1500;
+const MIN_BETWEEN_RECONNECTS_MS = 10_000;
+/** How often the watchdog looks, and how long call frames may stop before the source is reconnected. */
+const WATCHDOG_MS = 5000;
+const FRAMES_STOPPED_MS = 12_000;
+/** The call is quiet while the microphone is not: after this long, say so and try once more. */
+const CALL_QUIET_MS = 8 * 60_000;
+const CALL_QUIET_MIC_LINES = 6;
 
 export const CALL_PERMISSION_HELP =
   'SARTHI cannot hear the call. In System Settings → Privacy & Security → Screen & System Audio Recording, turn SARTHI on, then press Start again.';
 export const CALL_SILENT_HELP =
   'SARTHI hears speech only through your microphone, not from the call audio, so it cannot tell the client apart from you and will not suggest replies. Turn SARTHI on in System Settings → Privacy & Security → Screen & System Audio Recording, quit and reopen SARTHI, then press Start again. Headphones also help.';
+export const CALL_STOPPED_HELP = 'The call audio stopped (for example the sound output changed). SARTHI is connecting to it again…';
+export const CALL_QUIET_HELP =
+  'SARTHI has not heard the client for a while, but it hears you. If they are talking, press “Reconnect call audio”.';
+export const MIC_STOPPED_HELP = 'The microphone stopped. SARTHI is connecting to it again…';
 export const MIC_PERMISSION_HELP =
   'SARTHI cannot hear your microphone. In System Settings → Privacy & Security → Microphone, turn SARTHI on.';
 
@@ -58,6 +78,20 @@ export class ListeningEngine {
   private stopped = false;
   /** Utterances heard from each source since listening started. */
   private heard: Record<Source, number> = { client: 0, me: 0 };
+  /** The audio graph of each source, so it can be taken apart and built again without leaks. */
+  private nodes = new Map<Source, { source: AudioNode; capture: AudioWorkletNode; mute: GainNode }>();
+  private streamOf = new Map<Source, MediaStream>();
+  /** When the last block of audio arrived from each source. */
+  private lastFrameAt: Record<Source, number> = { client: 0, me: 0 };
+  private reconnectTimers = new Map<Source, ReturnType<typeof setTimeout>>();
+  private reconnects: Record<Source, number> = { client: 0, me: 0 };
+  private lastReconnectAt = 0;
+  private watchdog: ReturnType<typeof setInterval> | null = null;
+  private deviceTimer: ReturnType<typeof setTimeout> | null = null;
+  private onDeviceChange: (() => void) | null = null;
+  /** Utterances heard from the microphone since the call audio last produced one. */
+  private micSinceClient = 0;
+  private lastClientAt = 0;
   /** Sources heard as silence for now (the owner's microphone while they give SARTHI a spoken instruction). */
   private muted = new Set<Source>();
   private status: EngineStatus;
@@ -78,10 +112,31 @@ export class ListeningEngine {
   async start(): Promise<void> {
     this.stopped = false;
     this.heard = { client: 0, me: 0 };
+    this.reconnects = { client: 0, me: 0 };
+    this.micSinceClient = 0;
+    this.lastClientAt = Date.now();
     void this.options.transcriber.load().catch(() => {});
-    this.context = new AudioContext({ sampleRate: RATE });
-    await this.context.audioWorklet.addModule(new URL('./capture.worklet.js', document.baseURI).href);
+    const context = new AudioContext({ sampleRate: RATE });
+    this.context = context;
+    // macOS can pause the audio engine (sleep, a device change); the meeting must not go deaf when that happens.
+    context.onstatechange = () => {
+      this.options.diag?.event('audio.context', { state: context.state });
+      if (!this.stopped && context.state !== 'running' && context.state !== 'closed') void context.resume().catch(() => {});
+    };
+    await context.audioWorklet.addModule(new URL('./capture.worklet.js', document.baseURI).href);
     await Promise.all([this.startCall(), this.options.listenToMic ? this.startMic() : Promise.resolve()]);
+    this.watchdog = setInterval(() => this.checkAudio(), WATCHDOG_MS);
+    // The sound output changed (headphones, a Bluetooth device): the call audio tap can go silent, so connect it again.
+    this.onDeviceChange = () => {
+      if (this.deviceTimer) clearTimeout(this.deviceTimer);
+      this.deviceTimer = setTimeout(() => {
+        this.deviceTimer = null;
+        if (this.stopped || Date.now() - this.lastReconnectAt < MIN_BETWEEN_RECONNECTS_MS) return;
+        this.options.diag?.event('audio.devicechange');
+        void this.reconnect('client', 'devicechange');
+      }, DEVICE_CHANGE_SETTLE_MS);
+    };
+    navigator.mediaDevices?.addEventListener?.('devicechange', this.onDeviceChange);
   }
 
   /**
@@ -97,13 +152,18 @@ export class ListeningEngine {
     for (const detector of this.detectors.values()) detector.setPauseMs(ms);
   }
 
+  /**
+   * The wall clock. (performance.now() stops while the Mac sleeps, which left
+   * saved line times many hours behind the real time after a night's sleep.)
+   */
   private now(): number {
-    return performance.timeOrigin + performance.now();
+    return Date.now();
   }
 
   /** Feed a node into a voice detector for one source. */
   private attach(source: Source, node: AudioNode): void {
     const context = this.context!;
+    this.detach(source);
     const detector = new VoiceDetector({
       sampleRate: RATE,
       pauseMs: this.options.pauseMs,
@@ -114,6 +174,7 @@ export class ListeningEngine {
     const capture = new AudioWorkletNode(context, 'sarthi-capture');
     let pending = new Float32Array(0);
     capture.port.onmessage = (event: MessageEvent<Float32Array>) => {
+      this.lastFrameAt[source] = Date.now();
       const joined = new Float32Array(pending.length + event.data.length);
       joined.set(pending);
       // Muted: silence of the same length, so the detector ends any utterance normally.
@@ -130,6 +191,34 @@ export class ListeningEngine {
     const mute = context.createGain();
     mute.gain.value = 0;
     capture.connect(mute).connect(context.destination);
+    this.nodes.set(source, { source: node, capture, mute });
+    this.lastFrameAt[source] = Date.now();
+  }
+
+  /** Take one source's audio graph apart; anything it had heard so far is finished off first. */
+  private detach(source: Source): void {
+    const nodes = this.nodes.get(source);
+    if (nodes) {
+      nodes.capture.port.onmessage = null;
+      for (const node of [nodes.source, nodes.capture, nodes.mute]) {
+        try {
+          node.disconnect();
+        } catch {
+          // Already disconnected.
+        }
+      }
+      this.nodes.delete(source);
+    }
+    this.detectors.get(source)?.flush(this.now());
+    this.detectors.delete(source);
+  }
+
+  private stopStream(source: Source): void {
+    const stream = this.streamOf.get(source);
+    if (!stream) return;
+    stream.getTracks().forEach((t) => t.stop());
+    this.streams = this.streams.filter((s) => s !== stream);
+    this.streamOf.delete(source);
   }
 
   private async startCall(): Promise<void> {
@@ -142,6 +231,8 @@ export class ListeningEngine {
         stream.getVideoTracks().forEach((t) => t.stop());
         if (stream.getAudioTracks().length === 0) throw new Error('no call audio');
         this.streams.push(stream);
+        this.streamOf.set('client', stream);
+        stream.getAudioTracks()[0]!.addEventListener('ended', () => this.onTrackEnded('client', stream));
         this.attach('client', this.context!.createMediaStreamSource(stream));
       }
       this.set({ call: 'on' });
@@ -161,6 +252,8 @@ export class ListeningEngine {
         audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
       });
       this.streams.push(stream);
+      this.streamOf.set('me', stream);
+      stream.getAudioTracks()[0]?.addEventListener('ended', () => this.onTrackEnded('me', stream));
       this.attach('me', this.context!.createMediaStreamSource(stream));
       this.set({ mic: 'on' });
     } catch {
@@ -184,6 +277,13 @@ export class ListeningEngine {
   private enqueue(source: Source, utterance: Utterance): void {
     this.options.onVoice?.(source);
     this.heard[source]++;
+    if (source === 'client') {
+      this.micSinceClient = 0;
+      this.lastClientAt = Date.now();
+      if (this.status.callError === CALL_QUIET_HELP) this.set({ callError: undefined });
+    } else {
+      this.micSinceClient++;
+    }
     this.checkCallHeard();
     this.queue.push({ source, utterance });
     this.set({ queued: this.queue.length });
@@ -201,6 +301,86 @@ export class ListeningEngine {
     else if (warn === true && !this.status.callError) this.set({ callError: CALL_SILENT_HELP });
   }
 
+  /** A source's audio track ended (device unplugged or changed, the system stopped sharing): connect it again. */
+  private onTrackEnded(source: Source, stream: MediaStream): void {
+    if (this.stopped || this.streamOf.get(source) !== stream) return;
+    this.options.diag?.event(`audio.${source === 'client' ? 'call' : 'mic'}.ended`);
+    if (source === 'client') this.set({ call: 'error', callError: CALL_STOPPED_HELP });
+    else this.set({ mic: 'error', micError: MIC_STOPPED_HELP });
+    this.scheduleReconnect(source);
+  }
+
+  /** Try to get a source back: a few quick tries, then slowly, and not forever. */
+  private scheduleReconnect(source: Source): void {
+    if (this.stopped || this.reconnectTimers.has(source)) return;
+    const attempt = this.reconnects[source];
+    if (attempt >= MAX_RECONNECTS) {
+      this.options.diag?.event('audio.reconnect.gave-up', { source });
+      return;
+    }
+    const wait = RECONNECT_WAITS_MS[attempt] ?? RECONNECT_EVERY_MS;
+    this.reconnectTimers.set(
+      source,
+      setTimeout(() => {
+        this.reconnectTimers.delete(source);
+        void this.reconnect(source, 'retry');
+      }, wait),
+    );
+  }
+
+  /**
+   * Connect one audio source again without touching the other, the
+   * transcription queue, or anything already heard.
+   */
+  async reconnect(source: Source, why: string = 'manual'): Promise<void> {
+    if (this.stopped || !this.context) return;
+    this.lastReconnectAt = Date.now();
+    this.reconnects[source]++;
+    this.options.diag?.event(`audio.${source === 'client' ? 'call' : 'mic'}.reconnect`, { why, attempt: this.reconnects[source] });
+    if (this.context.state === 'suspended') await this.context.resume().catch(() => {});
+    this.detach(source);
+    this.stopStream(source);
+    if (source === 'client') await this.startCall();
+    else if (this.options.listenToMic) await this.startMic();
+    const status = source === 'client' ? this.status.call : this.status.mic;
+    if (status === 'on') {
+      this.reconnects[source] = 0;
+      this.options.diag?.event(`audio.${source === 'client' ? 'call' : 'mic'}.back`);
+    } else {
+      this.scheduleReconnect(source);
+    }
+  }
+
+  /** The owner asks for the call audio to be connected again. */
+  reconnectCall(): Promise<void> {
+    this.reconnects.client = 0;
+    return this.reconnect('client', 'manual');
+  }
+
+  /** Runs every few seconds: audio that stopped arriving, and a call that has gone quiet while the owner is heard. */
+  private checkAudio(): void {
+    if (this.stopped || !this.context) return;
+    const now = Date.now();
+    if (this.context.state === 'suspended') void this.context.resume().catch(() => {});
+    for (const source of ['client', 'me'] as const) {
+      if (!this.nodes.has(source) || this.reconnectTimers.has(source)) continue;
+      if (now - this.lastFrameAt[source] > FRAMES_STOPPED_MS && this.context.state === 'running') {
+        this.options.diag?.event('audio.frames-stopped', { source });
+        this.lastFrameAt[source] = now;
+        void this.reconnect(source, 'frames-stopped');
+      }
+    }
+    if (this.status.call === 'on' && !this.status.callError && now - this.lastClientAt > CALL_QUIET_MS && this.micSinceClient >= CALL_QUIET_MIC_LINES) {
+      this.options.diag?.event('audio.call.quiet', { minutes: Math.round((now - this.lastClientAt) / 60_000) });
+      // One quiet try to bring it back; if the client is only silent nothing is lost. The hint stays until they are heard.
+      this.lastClientAt = now;
+      this.micSinceClient = 0;
+      void this.reconnect('client', 'quiet').then(() => {
+        if (!this.stopped && this.status.call === 'on') this.set({ callError: CALL_QUIET_HELP });
+      });
+    }
+  }
+
   private async work(): Promise<void> {
     if (this.working) return;
     this.working = true;
@@ -210,11 +390,15 @@ export class ListeningEngine {
         const index = Math.max(0, this.queue.findIndex((item) => item.source === 'client'));
         const [item] = this.queue.splice(index, 1);
         this.set({ queued: this.queue.length });
+        const began = Date.now();
+        this.options.diag?.timing('stt.queue', Math.max(0, began - item!.utterance.endedAt));
         try {
           const text = cleanTranscript(await this.options.transcriber.transcribe(item!.utterance.audio));
+          this.options.diag?.timing('stt.transcribe', Date.now() - began);
           if (text && !this.stopped) this.options.onSpeech(item!.source, text, item!.utterance.endedAt);
         } catch {
           // One failed utterance must not stop listening.
+          this.options.diag?.event('stt.failed');
         }
       }
     } finally {
@@ -232,8 +416,18 @@ export class ListeningEngine {
 
   stop(): void {
     this.stopped = true;
+    if (this.watchdog) clearInterval(this.watchdog);
+    this.watchdog = null;
+    if (this.deviceTimer) clearTimeout(this.deviceTimer);
+    this.deviceTimer = null;
+    if (this.onDeviceChange) navigator.mediaDevices?.removeEventListener?.('devicechange', this.onDeviceChange);
+    this.onDeviceChange = null;
+    for (const timer of this.reconnectTimers.values()) clearTimeout(timer);
+    this.reconnectTimers.clear();
     for (const detector of this.detectors.values()) detector.flush(this.now());
     this.detectors.clear();
+    this.nodes.clear();
+    this.streamOf.clear();
     this.streams.forEach((s) => s.getTracks().forEach((t) => t.stop()));
     this.streams = [];
     void this.context?.close();

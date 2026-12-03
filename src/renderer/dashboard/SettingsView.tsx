@@ -1,5 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
+import { formatReport } from '../../core/diagnostics/diagnostics';
+import { loadReports, type SavedReport } from '../../core/diagnostics/store';
 import { isReadAloudMode, isReadAloudSpeed } from '../../core/meeting/speech';
+import { isReplyTiming, REPLY_TIMINGS, TIMING_HELP, TIMING_LABELS } from '../../core/meeting/turnGate';
 import { loadPrepared, savePrepared } from '../../core/meeting/prepared';
 import { errorMessage } from '../../core/meeting/session';
 import {
@@ -23,6 +26,7 @@ const SECTIONS = [
   { id: 'replies', title: 'Replies' },
   { id: 'listening', title: 'Listening' },
   { id: 'sharing', title: 'Screen sharing' },
+  { id: 'diagnostics', title: 'Diagnostics' },
   { id: 'data', title: 'Your data' },
   { id: 'danger', title: 'Danger zone' },
 ] as const;
@@ -58,6 +62,12 @@ export function SettingsView({ services, controller }: { services: Services; con
   const [permissions, setPermissions] = useState<PermissionStatus | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
+  const [reports, setReports] = useState<SavedReport[]>([]);
+  const [copiedReport, setCopiedReport] = useState(false);
+  const [reportIndex, setReportIndex] = useState(0);
+  useEffect(() => {
+    void loadReports(services.kv).then(setReports);
+  }, [services.kv]);
   const savedTimer = useRef<ReturnType<typeof setTimeout>>();
 
   const refreshPermissions = () => void sarthi().permissions.status().then(setPermissions);
@@ -292,6 +302,28 @@ export function SettingsView({ services, controller }: { services: Services; con
             ))}
           </select>
           <span className="field-help">Used from the next session. You can switch style during a call in the copilot.</span>
+        </div>
+        <div className="field">
+          <label className="field-label" htmlFor="reply-timing">
+            How long to wait before suggesting
+          </label>
+          <select
+            id="reply-timing"
+            value={settings.replyTiming}
+            onChange={(e) => {
+              if (isReplyTiming(e.target.value)) update({ ...settings, replyTiming: e.target.value });
+            }}
+          >
+            {REPLY_TIMINGS.map((t) => (
+              <option key={t} value={t}>
+                {TIMING_LABELS[t]}
+              </option>
+            ))}
+          </select>
+          <span className="field-help">
+            {TIMING_HELP[settings.replyTiming]} A question that arrives while you are reading an answer waits for you: use Pin, Used or
+            Dismiss. Applies from the next session.
+          </span>
         </div>
         <label className="check">
           <input
@@ -594,6 +626,56 @@ export function SettingsView({ services, controller }: { services: Services; con
             </span>
           </li>
         </ul>
+      </section>
+
+      <section className="settings-section" id="settings-diagnostics" aria-labelledby="h-diagnostics">
+        <h2 id="h-diagnostics" tabIndex={-1}>
+          Diagnostics
+        </h2>
+        <p className="muted">
+          How the last meetings went: timings, retries, audio interruptions and memory. It holds numbers and event names only: no words from your
+          calls, no client names, no keys. The last {reports.length ? reports.length : 5} meetings are kept on this Mac.
+        </p>
+        {reports.length === 0 ? (
+          <p className="muted">No meeting has been recorded yet. A report appears here after your next session.</p>
+        ) : (
+          <>
+            <label className="field-label" htmlFor="diagnostics-report">
+              Report
+            </label>
+            <select
+              id="diagnostics-report"
+              value={reports[reportIndex]?.id ?? ''}
+              onChange={(e) => setReportIndex(Math.max(0, reports.findIndex((r) => r.id === e.target.value)))}
+            >
+              {reports.map((r, i) => (
+                <option key={r.id} value={r.id}>
+                  {new Date(r.report.startedAt).toLocaleString('en-GB')} · {Math.round(r.report.uptimeMs / 60_000)} min{i === 0 ? ' (latest)' : ''}
+                </option>
+              ))}
+            </select>
+            <pre className="report" tabIndex={0} aria-label="Diagnostics report">
+              {formatReport(reports[reportIndex]!.report)}
+            </pre>
+            <div className="row">
+              <button
+                className="btn"
+                onClick={() => {
+                  void navigator.clipboard?.writeText(formatReport(reports[reportIndex]!.report));
+                  setCopiedReport(true);
+                  setTimeout(() => setCopiedReport(false), 1500);
+                }}
+              >
+                <Icon name={copiedReport ? 'check' : 'copy'} size={16} />
+                {copiedReport ? 'Copied' : 'Copy report'}
+              </button>
+              <button className="btn" onClick={() => void loadReports(services.kv).then(setReports)}>
+                <Icon name="refresh" size={16} />
+                Refresh
+              </button>
+            </div>
+          </>
+        )}
       </section>
 
       <section className="settings-section" id="settings-data" aria-labelledby="h-data">

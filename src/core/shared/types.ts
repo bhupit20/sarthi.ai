@@ -50,8 +50,12 @@ export interface Settings {
    */
   readAloud: ReadAloudMode;
   readAloudSpeed: ReadAloudSpeed;
+  /** How long SARTHI waits for the client to finish a thought before it suggests a reply. */
+  replyTiming: ReplyTiming;
 }
 
+import type { ReplyTiming } from '../meeting/turnGate';
+export type { ReplyTiming };
 export type ReadAloudMode = 'off' | 'button' | 'auto';
 export type ReadAloudSpeed = 'slow' | 'normal' | 'fast';
 

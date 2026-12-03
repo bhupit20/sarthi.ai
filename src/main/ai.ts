@@ -68,7 +68,7 @@ export class AiService {
       job,
       { system: String(request.system), user: String(request.user), maxTokens: Number(request.maxTokens), images: safeImages(request.images), signal: abort.signal },
       { ...settings, keys: this.keys.all() },
-      { onDelta: (text) => send({ type: 'delta', text }), onProvider: (provider) => send({ type: 'provider', provider }) },
+      { onDelta: (text) => send({ type: 'delta', text }), onProvider: (provider) => send({ type: 'provider', provider }), onStatus: (status) => send({ type: 'status', status }) },
       { providers: this.providers, fetchFn: this.network.fetchFn },
     ).then(
       () => send({ type: 'done' }),
@@ -129,7 +129,9 @@ export function fakeProviders(): Record<ProviderId, Provider> {
               : 'ANSWER: We will first check the existing Visit module.'
           : user.includes('My answer:')
         ? 'We can deliver it by Friday, with two free revisions.'
-        : req.system.includes('Open questions')
+        : req.system.includes('prepare for a client meeting')
+          ? 'PURPOSE:\nTo agree the first version plan and the Holiday Porter scheduling.\nOBJECTIVES:\n- Explain the first version\n- Confirm the first version timeline\nEXPECTED OUTCOMES:\n- A decision on the first version timeline\nAGENDA:\n- [High] Confirm the first version timeline | Explain: what the first version includes | Confirm: delivery by Friday\n- [Normal] Holiday Porter scheduling | Explain: how location wise scheduling works | Confirm: working hours\nSTRATEGY:\n- Start with the first version timeline, the decision everything else needs\nEXPECTED QUESTIONS:\n- Q: Can you have the first version ready by Friday? | A: Yes, the first version can be ready by Friday.\nQUESTIONS TO ASK:\n- Who approves the visit reports?\nRISKS AND DEPENDENCIES:\n- Working hours are not confirmed yet\nCONFIRMED FACTS:\n- Budget: $5,000\nASSUMPTIONS:\n- Weekly reporting is wanted\nRECOMMENDATIONS:\n- Ask for a named approver\nAVOID COMMITTING:\n- Do not promise a launch date'
+          : req.system.includes('Open questions')
           ? 'Summary\nWe talked about the first version of the store.\nRequirements\n- None\nDecided\n- First version by Friday\nBudget and timeline\n- Friday for the first version\nI promised\n- None\nClient promised\n- None\nOpen questions\n- None\n\n=== REVIEW ===\nME | Send the first version | Friday\nFACT | budget | $5,000\n\n=== PHRASES ===\n- I can have it ready by Friday.'
           : 'SHORT: Sure, I can have it ready by Friday.\nDETAILED: Sure. I can have the first version ready by Friday, and then we can review it together.\nSAFE: Let me check my schedule and confirm by tomorrow.' +
             (user.includes('"HINDI:"') ? '\nHINDI: क्लाइंट पूछ रहे हैं कि आप देश के लिए क्या कर सकते हैं।' : '');

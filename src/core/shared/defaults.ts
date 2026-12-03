@@ -14,10 +14,12 @@ export const DEFAULT_MODELS: Record<ProviderId, Record<Job, string>> = {
   openai: { live: 'gpt-5-nano', summary: 'gpt-5-mini', screen: 'gpt-5-mini' },
   gemini: { live: 'gemini-flash-latest', summary: 'gemini-flash-latest', screen: 'gemini-flash-latest' },
   // Tested with a real key on 2026-11-17: Lightning answered in about 0.25 s with
-  // thinking off; Gemma 4 wrote the best English but can take seconds to start.
+  // thinking off; Gemma 4 wrote the best English but waits in NVIDIA's queue for a
+  // minute or more (measured 58-107 s on 2026-11-24, often ending in HTTP 504), so
+  // notes and meeting preparation use Lightning too.
   // Screen questions need a model that reads images. Both NVIDIA ones are in the
   // public model list (checked 2026-11-18); not yet tried with the owner's key.
-  nvidia: { live: 'nvidia/nemotron-3.5-lightning-30b-a3b', summary: 'google/gemma-4-31b-it', screen: 'nvidia/nemotron-3.5-super-vl-120b-a12b' },
+  nvidia: { live: 'nvidia/nemotron-3.5-lightning-30b-a3b', summary: 'nvidia/nemotron-3.5-lightning-30b-a3b', screen: 'nvidia/nemotron-3.5-super-vl-120b-a12b' },
 };
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -37,6 +39,7 @@ export const DEFAULT_SETTINGS: Settings = {
   clientInHindi: false,
   readAloud: 'button',
   readAloudSpeed: 'normal',
+  replyTiming: 'balanced',
 };
 
 /** Size limits (characters) for each part of the prompt. */

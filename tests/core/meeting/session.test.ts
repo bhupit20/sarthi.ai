@@ -29,6 +29,8 @@ function fakeRun() {
 
 /** Let IndexedDB and promise chains finish (setImmediate stays real). */
 const settle = async () => {
+  // The session waits a moment for the client to finish a thought before it asks for replies.
+  vi.advanceTimersByTime(3000);
   for (let i = 0; i < 8; i++) await new Promise((r) => setImmediate(r));
 };
 
@@ -135,17 +137,19 @@ describe('MeetingSession', () => {
     });
   });
 
-  it('times the first reply from when the client stopped talking', async () => {
+  it('times the first reply from when the client stopped talking, including the wait for the end of the thought', async () => {
     const spokeAt = Date.now();
     session.addSpeech('client', 'When can you deliver the first version?', spokeAt);
-    await settle();
+    // A clear question is answered after a short wait (700 ms in the balanced setting).
+    vi.advanceTimersByTime(700);
+    for (let i = 0; i < 8; i++) await new Promise((r) => setImmediate(r));
     expect(session.getState().replyMs).toBeNull();
     vi.advanceTimersByTime(1500);
     calls[0]!.cb.onDelta('SHORT: By Friday.');
-    expect(session.getState().replyMs).toBe(1500);
+    expect(session.getState().replyMs).toBe(2200);
     vi.advanceTimersByTime(800);
     calls[0]!.cb.onDelta('\nDETAILED: We can deliver by Friday.');
-    expect(session.getState().replyMs).toBe(1500);
+    expect(session.getState().replyMs).toBe(2200);
   });
 
   it('cancels the older request when the client speaks again, and ignores its late text', async () => {
@@ -213,7 +217,8 @@ describe('MeetingSession', () => {
     session.addSpeech('me', 'Okay');
     const ending = session.end();
     await settle();
-    expect(session.getState().phase).toBe('ending');
+    // The meeting is already saved and ended while its notes are being written.
+    expect(session.getState()).toMatchObject({ phase: 'ended', summarising: true });
     const summaryCall = calls.find((c) => c.job === 'summary')!;
     expect(summaryCall.req.user).toContain('Client: We need the first version by Friday.');
     expect(summaryCall.req.user).toContain('Me: Okay');
@@ -223,7 +228,7 @@ describe('MeetingSession', () => {
     expect(meeting.endedAt).not.toBeNull();
     expect(meeting.summary).toBe('Decided\n- First version by Friday');
     expect(meeting.practice).toEqual(["I'll send it by Friday.", 'Does that work for you?']);
-    expect(session.getState().phase).toBe('ended');
+    expect(session.getState()).toMatchObject({ phase: 'ended', summarising: false });
     expect(await db.unfinishedMeetings()).toEqual([]);
     expect((await db.listMeetings(client.id))[0]).toMatchObject({ summary: 'Decided\n- First version by Friday' });
   });
@@ -539,6 +544,8 @@ describe('MeetingSession', () => {
     session.refine('detailed');
     await settle();
     await say('m1', 'You', 'I can deliver it by Friday afternoon.');
+    // The answer has been on screen long enough to read; a newer question may now take its place.
+    vi.advanceTimersByTime(12_000);
     await say('b2', 'Sarah', 'Great. What about hosting?');
     expect(calls[1]!.req.signal!.aborted).toBe(true);
     calls[1]!.cb.onDelta('SHORT: stale');

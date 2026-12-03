@@ -1,6 +1,7 @@
 import { openDB, type IDBPDatabase } from 'idb';
 import type { Client, KnowledgeChunk, KnowledgeDoc, Meeting, ReviewItem } from '../shared/types';
 import { fileId as fileIdOf, type IndexPlan, type Project, type StoredChunk, type StoredFile, type StoredSymbol } from '../project/indexer';
+import type { Preparation } from '../preparation/preparation';
 
 export interface Db {
   listClients(): Promise<Client[]>;
@@ -34,7 +35,12 @@ export interface Db {
    * dismissed is kept.
    */
   replaceProposals(meetingId: string, items: ReviewItem[]): Promise<void>;
-  exportAll(): Promise<{ clients: Client[]; meetings: Meeting[]; documents: KnowledgeDoc[]; passages: KnowledgeChunk[]; review: ReviewItem[]; projects: Project[] }>;
+  exportAll(): Promise<{ clients: Client[]; meetings: Meeting[]; documents: KnowledgeDoc[]; passages: KnowledgeChunk[]; review: ReviewItem[]; projects: Project[]; preparations: Preparation[] }>;
+  /** A client's meeting preparations, newest first. Never another client's. */
+  listPreparations(clientId: string): Promise<Preparation[]>;
+  getPreparation(id: string): Promise<Preparation | undefined>;
+  savePreparation(p: Preparation): Promise<void>;
+  deletePreparation(id: string): Promise<void>;
   /** A client's projects. Code is only ever read through one client. */
   listProjects(clientId: string): Promise<Project[]>;
   getProject(id: string): Promise<Project | undefined>;
@@ -59,7 +65,7 @@ export function newId(): string {
 }
 
 export async function openDb(name = 'meet-reply-assistant'): Promise<Db> {
-  const idb: IDBPDatabase = await openDB(name, 4, {
+  const idb: IDBPDatabase = await openDB(name, 5, {
     upgrade(db, oldVersion) {
       if (oldVersion < 1) {
         db.createObjectStore('clients', { keyPath: 'id' });
@@ -90,10 +96,16 @@ export async function openDb(name = 'meet-reply-assistant'): Promise<Db> {
           if (name !== 'projectFiles') store.createIndex('fileId', 'fileId');
         }
       }
+      // Version 5 only adds meeting preparations; nothing existing is touched.
+      if (oldVersion < 5) {
+        const preparations = db.createObjectStore('preparations', { keyPath: 'id' });
+        preparations.createIndex('clientId', 'clientId');
+        preparations.createIndex('projectId', 'projectId');
+      }
     },
   });
 
-  const STORES = ['clients', 'meetings', 'documents', 'chunks', 'review', 'projects', 'projectFiles', 'codeChunks', 'codeSymbols'] as const;
+  const STORES = ['clients', 'meetings', 'documents', 'chunks', 'review', 'projects', 'projectFiles', 'codeChunks', 'codeSymbols', 'preparations'] as const;
   const CODE_STORES = ['projectFiles', 'codeChunks', 'codeSymbols'] as const;
 
   const allClients = () => idb.getAll('clients') as Promise<Client[]>;
@@ -111,7 +123,7 @@ export async function openDb(name = 'meet-reply-assistant'): Promise<Db> {
       const tx = idb.transaction([...STORES], 'readwrite');
       await tx.objectStore('clients').delete(id);
       // The client's meetings and documents go with it; documents for every client stay.
-      for (const store of ['meetings', 'documents', 'chunks', 'review', 'projects', ...CODE_STORES] as const) {
+      for (const store of ['meetings', 'documents', 'chunks', 'review', 'projects', 'preparations', ...CODE_STORES] as const) {
         const keys = await tx.objectStore(store).index('clientId').getAllKeys(id);
         await Promise.all(keys.map((k) => tx.objectStore(store).delete(k)));
       }
@@ -202,7 +214,22 @@ export async function openDb(name = 'meet-reply-assistant'): Promise<Db> {
         passages: (await idb.getAll('chunks')) as KnowledgeChunk[],
         // Project settings only: the code itself stays in its source.
         projects: (await idb.getAll('projects')) as Project[],
+        preparations: (await idb.getAll('preparations')) as Preparation[],
       };
+    },
+    async listPreparations(clientId) {
+      if (!clientId) return [];
+      const list = (await idb.getAllFromIndex('preparations', 'clientId', clientId)) as Preparation[];
+      // Read by client, then checked again: another client's preparation can never pass.
+      return list.filter((p) => p.clientId === clientId).sort((a, b) => b.updatedAt - a.updatedAt);
+    },
+    getPreparation: (id) => idb.get('preparations', id),
+    async savePreparation(p) {
+      if (!p.clientId) throw new Error('A preparation must belong to a client.');
+      await idb.put('preparations', p);
+    },
+    async deletePreparation(id) {
+      await idb.delete('preparations', id);
     },
     async listProjects(clientId) {
       const projects = (await idb.getAllFromIndex('projects', 'clientId', clientId)) as Project[];

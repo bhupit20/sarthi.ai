@@ -54,11 +54,15 @@ export function LiveScreen({
           title="Session saved"
           description={state.meeting ? `${live.clientName} · ${state.lineCount} lines · ${formatDate(state.meeting.startedAt)}` : undefined}
         />
-        {state.error && <Banner kind="error">{state.error}</Banner>}
+        {state.error && <Banner kind={state.errorKind === 'ai' ? 'info' : 'error'}>{state.error}</Banner>}
         <section className="card">
           <h2 className="section-label">Summary</h2>
           {state.meeting?.summary ? (
             <SummaryView text={state.meeting.summary} />
+          ) : state.summarising ? (
+            <p className="muted" role="status">
+              The meeting is saved. Writing the notes now; this can take a minute. You can start a new session without waiting.
+            </p>
           ) : (
             !state.error && <p className="muted">Nothing was said, so there is no summary.</p>
           )}
@@ -106,7 +110,7 @@ export function LiveScreen({
         status={
           <ListeningStatus
             engine={live.engine}
-            quiet={{ quiet: live.quiet === true, callEnded: live.callEnded, onEnd: () => void controller.end(), onKeep: () => controller.keepListening() }}
+            quiet={{ quiet: live.quiet === true, callEnded: live.callEnded, onEnd: () => void controller.end(), onKeep: () => controller.keepListening(), onReconnect: () => controller.reconnectCall() }}
           />
         }
         actions={{
@@ -120,6 +124,11 @@ export function LiveScreen({
           end: () => void controller.end(),
           copy: (text) => void navigator.clipboard?.writeText(text),
           dismissError: () => controller.dismissError(),
+          pinSuggestion: () => controller.pin(),
+          unpinSuggestion: () => controller.unpin(),
+          useSuggestion: () => controller.markUsed(),
+          dismissSuggestion: () => controller.dismissSuggestion(),
+          showSuggestion: (id) => controller.showSuggestion(id),
           readAloud: (text) => controller.readAloud(text),
           stopReading: () => controller.stopReading(),
           voiceStart: (mode, target) => void controller.voiceStart(mode, target),

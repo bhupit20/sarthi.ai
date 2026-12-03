@@ -16,6 +16,36 @@ Written 21 Nov 2026 from a full inspection of the repository at commit
 | [08-roadmap.md](08-roadmap.md) | Planned features with requirements and Alan's decisions |
 | [09-instructions-for-next-agent.md](09-instructions-for-next-agent.md) | Priorities, rules, what must not be changed |
 
+## Update, 25 Nov 2026 (read this first)
+
+Branch `feature/live-reliability` (on top of `feature/project-intelligence`,
+including the uncommitted Meeting Preparation work). It changes the live
+meeting on purpose, with Alan's approval. Details and root causes:
+`docs/live-reliability.md`.
+
+- Suggestions are no longer replaced while Alan reads them. A new question
+  waits in a queue with its own answer; Pin / Used / Dismiss / Show.
+  Replies start 0.7 s (clear question) to 1.7 s (unfinished sentence) after
+  the client stops (setting: Settings → Replies → "How long to wait before
+  suggesting").
+- AI failures are retried, switched to another provider or the same
+  provider's quick model, and reported calmly. Only an NVIDIA key is saved,
+  so there is nothing to switch to until Alan adds a second key.
+- **End** saves the transcript at once and writes the notes in the
+  background (`session.endNow`).
+- The listening engine reconnects call audio / microphone when a stream
+  ends, the sound output changes, frames stop, or the call stays quiet while
+  Alan is heard. Line times now use the wall clock.
+- Settings → Diagnostics shows a report of the last meetings (numbers only).
+- `DEFAULT_MODELS.nvidia.summary` is now the fast Lightning model (Gemma took
+  a minute or more to start and often ended in HTTP 504). Alan's saved
+  setting still says Gemma until he changes it; the runner now falls back to
+  the quick model after 20 s.
+- Launch the dev app with `open -n -a node_modules/electron/dist/Electron.app --args .`
+  (not `npm start` from a terminal): macOS grants Screen & System Audio
+  Recording to the app that started the process, so a terminal launch cannot
+  hear the call. The installed `SARTHI.AI.app` is the right way to run it.
+
 ## The five things to know before touching anything
 
 1. **The live call flow must keep working exactly as it does now**: listening

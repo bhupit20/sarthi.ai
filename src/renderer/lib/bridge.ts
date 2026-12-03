@@ -29,6 +29,7 @@ export const remoteRun: typeof runJob = (job, req, settings, cb) => {
       if (event.id !== id || finished) return;
       if (event.type === 'delta') cb.onDelta(event.text ?? '');
       else if (event.type === 'provider' && event.provider) cb.onProvider(event.provider);
+      else if (event.type === 'status' && event.status) cb.onStatus?.(event.status);
       else if (event.type === 'done') {
         finish();
         resolve();

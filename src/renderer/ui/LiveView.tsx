@@ -6,6 +6,7 @@ import { speakable } from '../../core/meeting/speech';
 import { PROVIDER_NAMES, type ReadAloudMode, type ReplyStyle, type Suggestions } from '../../core/shared/types';
 import { ScreenAsk } from './ScreenAsk';
 import { SpeakButton, VoicePanel } from './VoiceRefine';
+import { SuggestionQueue } from './SuggestionQueue';
 import type { TranscriberStatus } from '../audio/transcriber';
 import type { VoiceMode, VoiceTarget } from '../../core/meeting/voice';
 import { Icon } from './icons';
@@ -29,6 +30,12 @@ export interface LiveActions {
   /** Read a reply aloud with the Mac's voice. */
   readAloud?(text: string): void;
   stopReading?(): void;
+  /** Keep, use or dismiss the answer on screen; look at a waiting or earlier one. */
+  pinSuggestion?(): void;
+  unpinSuggestion?(): void;
+  useSuggestion?(): void;
+  dismissSuggestion?(): void;
+  showSuggestion?(id: string): void;
   /** Spoken instructions (Hindi, Hinglish or English). */
   voiceStart?(mode: VoiceMode, target: VoiceTarget): void;
   voiceStop?(): void;
@@ -114,8 +121,9 @@ export function LiveView({ state, actions, status, compact = false, speech, voic
     <div className={compact ? 'live live-compact' : 'live'}>
       {status}
       {state.error && (
-        <Banner kind="error" onDismiss={actions.dismissError}>
+        <Banner kind={state.errorKind === 'ai' ? 'warning' : 'error'} onDismiss={actions.dismissError}>
           {state.error}
+          {state.errorKind === 'ai' && state.phase === 'live' && ' SARTHI is still listening. The next question will try again.'}
         </Banner>
       )}
 
@@ -183,6 +191,12 @@ export function LiveView({ state, actions, status, compact = false, speech, voic
             ))}
           </select>
         </div>
+        {state.aiNotice && (state.suggesting || state.aiNotice.kind === 'ok') && (
+          <p className={state.aiNotice.kind === 'ok' ? 'ai-notice ai-notice-ok' : 'ai-notice'} role="status">
+            {state.aiNotice.text}
+          </p>
+        )}
+        <SuggestionQueue state={state} actions={actions} />
         <div className="replies">
           {state.voice && (
             <VoicePanel

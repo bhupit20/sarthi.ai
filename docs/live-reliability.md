@@ -1,0 +1,144 @@
+# Live conversation timing and long-meeting reliability
+
+Written 25 Nov 2026 after the real meeting with Adrian on 24 Nov. Branch
+`feature/live-reliability`. Alan approved the plan on 25 Nov 2026. Nothing
+here is committed, pushed or deployed unless stated.
+
+## 1. What went wrong (root causes)
+
+### Suggestions replaced before they could be read (proven)
+
+- `MeetingSession.onLine` started a new request for **every** client line
+  that looked like a question, with no wait.
+- `suggest()` blanked the replies on screen the moment a request started and
+  cancelled the one in progress.
+- The voice detector ends a line after 0.8 s of silence, so one question
+  arrives as several lines (median line: 5 words), and each can trigger.
+- There was no pin, queue or history.
+
+Replay of the old rule on Alan's real meetings (23–24 Nov, 195 client lines):
+163 automatic requests (84% of lines); median gap between requests 10.1 s;
+50% came less than 10 s after the previous one.
+
+### Sessions stopping in a long meeting (several causes)
+
+1. **Call audio can stop without SARTHI noticing (inferred).** No handler for
+   the audio stream ending or the audio engine pausing; the "only your
+   microphone" warning only appears if no client was ever heard. In 5 of 6
+   sessions the last 5 minutes had no client lines while the microphone kept
+   producing lines. (Could also be a quiet client: the audio is not recorded,
+   so this cannot be proven.)
+2. **An AI failure was final (proven).** Only an NVIDIA key was saved, so no
+   fallback; no retry; no timeout once only one provider is left; the error
+   showed as a red banner that looks like a disconnect.
+3. **Ending blocked on a slow model (proven).** The notes model (Gemma on
+   NVIDIA) takes 58–107 s to start answering and often ends in HTTP 504. 6 of
+   the last 8 sessions have no notes. "End" waited for it, and a new session
+   could not start meanwhile ("A session is already running").
+4. **Two automatic ways to end a session exist:** the call-ended check (2
+   minutes after the meeting window is no longer seen, likely when the Meet
+   tab is not the visible tab) and 10 minutes of silence. The stored data
+   cannot show which ended each session (SARTHI kept no event log); the 10
+   minute rule is ruled out (longest silence 3.3 min).
+5. **Saved line times were 30–45 hours behind real time**, because the clock
+   used by the listening engine does not count the Mac's sleep.
+
+Ruled out: crashes (no reports), memory growth (cost per update under 1 ms at
+4 hours), key decryption, NVIDIA's live model on 25 Nov (12 of 12 requests
+fine; the failures during the meeting could not be reproduced).
+
+## 2. What changed
+
+### Priority 1: conversation timing and suggestion protection
+
+| Piece | File |
+|---|---|
+| Wait for the end of a thought (`turnShape`, `replyWaitMs`, settings Quick / Balanced / Patient) | `src/core/meeting/turnGate.ts` |
+| Answer cards: statuses, queue limits, duplicate and same-turn checks | `src/core/meeting/cards.ts` |
+| Session: trigger timer, queue, pin / used / dismiss / show, background writing of waiting answers | `src/core/meeting/session.ts` |
+| Queue UI (pin, used, dismiss, waiting questions, earlier answers) | `src/renderer/ui/SuggestionQueue.tsx`, `LiveView.tsx` |
+
+Behaviour:
+
+- A client line that needs a reply starts a short wait: **0.7 s after a clear
+  question, 1.7 s when the sentence sounds cut off** (Balanced; on top of the
+  detector's 0.8 s pause, so about 1.5 s and 2.5 s of silence in all). More
+  words extend the wait; small talk does not; a long monologue is answered
+  after 12 s at most. Suggest now never waits.
+- **An answer on screen is never replaced** by a newer question's answer. The
+  new question is answered in the background and waits ("1 new question is
+  waiting") with its own answer; **Show** brings it up.
+- The answer on screen may be taken by a newer question only after the owner
+  has spoken a real answer (not "okay") since it appeared.
+- Each waiting answer covers only what the client said after the answer
+  before it. Repeated questions are not answered twice. At most 4 wait; the
+  oldest goes to the history; waiting questions older than 10 minutes are
+  dropped. The history keeps 20 earlier answers and can be shown again.
+- **Pin** keeps an answer in its own panel while the screen takes the next
+  question. **Used** and **Dismiss** move it to the history and bring up the
+  next waiting answer. States: listening (nothing shown), processing, ready,
+  displayed, pinned, pending, used, dismissed.
+- Short / Detailed / Safe, Suggest now, rewrite buttons, style, Hindi
+  meaning, read-aloud and Speak work on the answer on screen as before.
+
+### Priority 2: reliability
+
+| Piece | File |
+|---|---|
+| Error classes, `Retry-After`, status events | `src/core/ai/types.ts` |
+| Recovery: switch at once when another option exists; retry the last option (live 1×, notes 2×) with backoff; timeouts (first word and stalled streams); the same provider's quick model after a slow notes model; calm status events | `src/core/ai/run.ts` |
+| Status events reach the screen | `src/shared/api.ts`, `src/main/ai.ts`, `src/renderer/lib/bridge.ts` |
+| Calm messages: "NVIDIA is slow. Trying again…", "Switching to Gemini…", "Answered by Gemini after a hiccup"; AI errors say SARTHI is still listening | `session.ts`, `LiveView.tsx` |
+| **End saves the transcript at once; notes are written in the background**; a new session can start immediately | `session.ts` (`endNow`), `controller.ts`, `LiveScreen.tsx` |
+| Audio: reconnect when the call or microphone stream ends, when the sound output changes, when frames stop, or when the call stays quiet while the owner is heard; resume a paused audio engine; "Reconnect call audio" button; bounded retries | `src/renderer/audio/engine.ts`, `ListeningStatus.tsx` |
+| Clock fix: wall clock for line times | `engine.ts` |
+| Defaults: NVIDIA notes and preparation use the fast model (was Gemma) | `src/core/shared/defaults.ts` |
+
+The meeting (audio, transcription, transcript) and the AI request are
+separate: an AI failure only sets a message on the answer being written. The
+call-ended and silence auto-end rules are unchanged.
+
+### Priority 3: diagnostics
+
+`src/core/diagnostics/` records event names, counts, timings (median, slowest
+5%, max), memory of the window (about once a minute) and the last 300 events.
+It holds numbers and short codes only: text values that are not short codes
+are replaced by `[text]`. The report for each meeting is kept (last 5) and
+shown in **Settings → Diagnostics** with a Copy button.
+
+## 3. Tests
+
+See `docs/implementation-status.md` for the numbers of the last run.
+
+- Unit: `turnGate`, `cards`, `recovery` (retry, rate limits with
+  `Retry-After`, auth, timeouts, stalls, model fallback, no endless loops),
+  `conversation` (fragments, multi-sentence questions, follow-ups, questions
+  while an answer is shown, queue, pinning, duplicates, AI failure with the
+  meeting continuing, calm notices, non-blocking end), `diagnostics`.
+- **Simulated** long meetings (`longMeeting.test.ts`): 1, 2 and 4 hours of
+  generated conversation with fake time, a scripted AI that fails (504, 429
+  with `Retry-After`, hangs, a 10-minute outage, a rejected key), and the
+  owner using pin / used / dismiss / show all the time. They check: the
+  session never ends by itself, every line is kept, lists and bookkeeping stay
+  bounded. They do **not** test audio hardware, the real NVIDIA service, or
+  real memory use over four hours.
+- Real data replay (local tool, not part of the product): Alan's saved
+  meetings fed through the old and the new logic.
+- End-to-end: the real app with a recorded voice, fake AI.
+
+## 4. Limits
+
+- No four-hour test with real audio or the real AI has been run. The
+  simulated tests prove the logic, not the whole chain.
+- Whether the call audio really stops in long meetings could not be proven
+  from saved data. The new diagnostics and reconnect events will show it in
+  the next long meeting: look at **Settings → Diagnostics** for
+  `audio.call.ended`, `audio.devicechange`, `audio.frames-stopped`,
+  `audio.call.quiet`, `ai.retry`, `ai.switch`, `ai.failed`.
+- Automatic reconnection of call audio relies on macOS giving it back
+  without a click; if it asks again, the "Reconnect call audio" button is
+  there.
+- Provider switching needs a second API key. Only NVIDIA is saved today.
+- Reading aloud is not started for an answer that is brought up from the
+  queue (only for new ones).
+- Transcripts saved before 25 Nov keep their wrong line times.

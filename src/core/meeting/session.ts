@@ -1,5 +1,7 @@
 import { NoApiKeyError, ProviderError, isAbort } from '../ai/providers';
 import type { runJob } from '../ai/run';
+import type { AiStatus } from '../ai/types';
+import type { DiagSink } from '../diagnostics/diagnostics';
 import { PROVIDER_NAMES } from '../shared/types';
 import { isEcho } from '../audio/echo';
 import { isOwnVoice, OWN_VOICE_TAIL_MS } from './speech';
@@ -11,7 +13,10 @@ import { projectOutline } from '../project/indexer';
 import { CodeIndex, evidenceSources, formatEvidence } from '../project/search';
 import { parseReview } from '../memory/review';
 import { LIMITS } from '../shared/defaults';
+import { DUPLICATE_WINDOW_MS, MAX_HISTORY, MAX_PENDING, MIN_READ_MS, PENDING_MAX_AGE_MS, hasReplies, isRepeat, isSameTurn, trim, type CardStatus, type SuggestionCard } from './cards';
 import { analyseIntent, intentGuidance, intentLabels } from './intent';
+import { needsReply as isSubstantial } from './relevance';
+import { MAX_HOLD_MS, replyWaitMs, turnShape, type ReplyTiming } from './turnGate';
 import { matchPrepared, type PreparedAnswer } from './prepared';
 import {
   buildFollowUpPrompt, buildQuickTypeUser, buildScreenUser, splitEmail, buildSuggestUser, buildSummaryPrompt, buildSystem, parseSuggestions, splitScreenAnswer, splitSummary,
@@ -59,6 +64,20 @@ export interface SessionState {
   screen: { question: string; answer: string; say: string; busy: boolean } | null;
   /** A spoken instruction and the English answer it produced. The suggested replies are never changed by it. */
   voice: VoiceState | null;
+  /** The answer on screen: its id (null when nothing is shown). */
+  currentId: string | null;
+  /** Questions that came while an answer was on screen; each has its own answer being written or ready. */
+  pending: SuggestionCard[];
+  /** Earlier answers, newest first. */
+  history: SuggestionCard[];
+  /** An answer the owner pinned; it stays until unpinned. */
+  pinned: SuggestionCard | null;
+  /** A calm note about the AI while it recovers ("NVIDIA is slow. Trying again…"). */
+  aiNotice: { kind: 'info' | 'ok'; text: string } | null;
+  /** 'ai' when `error` is about an AI request: the meeting itself is still running. */
+  errorKind: 'ai' | null;
+  /** The meeting is saved and its notes are being written in the background. */
+  summarising: boolean;
 }
 
 export interface SessionDeps {
@@ -68,6 +87,8 @@ export interface SessionDeps {
   getPrepared?(): Promise<PreparedAnswer[]>;
   run: typeof runJob;
   now(): number;
+  /** Counts and timings for the diagnostics report (never text). */
+  diag?: DiagSink;
 }
 
 const MAX_TOKENS = { suggest: 1024, quickType: 1024, summary: 4096, screen: 700, followUp: 1200, voice: 900 };
@@ -165,6 +186,13 @@ const INITIAL: SessionState = {
   screen: null,
   hindi: false,
   voice: null,
+  currentId: null,
+  pending: [],
+  history: [],
+  pinned: null,
+  aiNotice: null,
+  errorKind: null,
+  summarising: false,
 };
 
 /** What the replies on screen answer, kept so they can be rewritten. */
@@ -206,6 +234,25 @@ export class MeetingSession {
   private lastAsked = '';
   /** What the Mac is reading aloud (or just read), so it is not taken for speech. */
   private spoken: { text: string; until: number } | null = null;
+  /** How long to wait for the client to finish a thought. */
+  private timing: ReplyTiming = 'balanced';
+  /** A reply is due once the client has been quiet long enough. */
+  private trigger: { prepared: PreparedAnswer | null; since: number } | null = null;
+  private triggerTimer: ReturnType<typeof setTimeout> | null = null;
+  private currentId: string | null = null;
+  /** When the answer on screen appeared. */
+  private currentSince = 0;
+  /** The owner has spoken since the answer on screen appeared: a newer question may take its place. */
+  private ownerSpoke = false;
+  /** When the replies on screen first appeared (0: none yet). */
+  private repliesSince = 0;
+  /** What each answer was written for, so it can be rewritten after it moves between lists. */
+  private targets = new Map<string, ReplyTarget>();
+  /** The request writing each answer. */
+  private runs = new Map<string, AbortController>();
+  /** How much of the transcript each answer was written for (its length when the request started). */
+  private coverage = new Map<string, number>();
+  private summaryDone: Promise<void> = Promise.resolve();
 
   constructor(private readonly deps: SessionDeps) {}
 
@@ -260,6 +307,8 @@ export class MeetingSession {
     this.latestClientText = lastClient?.text ?? '';
     this.target = null;
     this.lastAsked = '';
+    this.timing = settings.replyTiming ?? 'balanced';
+    this.resetCards();
     this.set({
       ...INITIAL,
       phase: 'live',
@@ -283,7 +332,7 @@ export class MeetingSession {
     this.system = buildSystem(this.memory);
     this.set({ style });
     const { short, detailed, safe } = this.state.suggestions;
-    if (this.target && (short || detailed || safe || this.state.suggesting)) this.suggest();
+    if (this.target && (short || detailed || safe || this.state.suggesting)) this.suggest({ again: true });
   }
 
   /** Show (or stop showing) the client's words in Hindi; the replies on screen are asked for again to add it. */
@@ -291,7 +340,7 @@ export class MeetingSession {
     if (this.state.phase !== 'live' || on === this.state.hindi) return;
     this.set({ hindi: on });
     const { short, detailed, safe, hindi } = this.state.suggestions;
-    if (on && !hindi && this.target && (short || detailed || safe || this.state.suggesting)) this.suggest();
+    if (on && !hindi && this.target && (short || detailed || safe || this.state.suggesting)) this.suggest({ again: true });
   }
 
   setListening(listening: boolean): void {
@@ -299,7 +348,7 @@ export class MeetingSession {
   }
 
   dismissError(): void {
-    if (this.state.error) this.set({ error: null });
+    if (this.state.error) this.set({ error: null, errorKind: null });
   }
 
   /**
@@ -332,17 +381,63 @@ export class MeetingSession {
     this.meeting = { ...this.meeting, transcript: [...this.meeting.transcript, line] };
     this.saveDraft();
     this.set({ transcript: this.meeting.transcript, lineCount: this.meeting.transcript.length, meeting: this.meeting });
-    if (line.own) return;
+    if (line.own) {
+      this.onOwnLine(line);
+      return;
+    }
     this.latestClientText = line.text;
     if (this.state.phase !== 'live') return;
-    // A prepared answer shows at once; it also means the remark needs a reply.
+    // A prepared answer matches at once; it also means the remark needs a reply.
     const prepared = matchPrepared(line.text, this.prepared);
     // Judge the newest sentence on its own: small talk after a question keeps the replies on screen.
     const turn = latestClientTurn(this.meeting.transcript);
     const before = turn.lines.length > 1 ? turn.lines[turn.lines.length - 2]!.text : turn.previous;
     const intent = analyseIntent(line.text, before);
-    if (prepared || this.replyToEverything || intent.needsReply) this.suggest({ prepared, auto: true });
+    // Small talk after a question that is already waiting ("okay") neither answers it nor delays it.
+    if (this.trigger !== null && intent.kinds.includes('smalltalk')) return;
+    // More words of a question that is already waiting extend the wait instead of starting another answer.
+    const continuing = this.trigger !== null && analyseIntent(turn.text, turn.previous).needsReply;
+    if (prepared || this.replyToEverything || intent.needsReply || continuing) this.scheduleTrigger(prepared, turn.text);
     else this.set({ skipped: line.text });
+  }
+
+  /** The owner spoke: a real answer (not "okay") means the answer on screen has been used. */
+  private onOwnLine(line: TranscriptLine): void {
+    if (line.text.trim().split(/\s+/).length < 4 || !isSubstantial(line.text)) return;
+    if (hasReplies(this.state.suggestions)) this.ownerSpoke = true;
+  }
+
+  /**
+   * The client said something that needs a reply. Wait until the thought
+   * sounds finished (a short wait after a clear question, longer when the
+   * sentence is cut off), so a question that arrives in pieces is answered
+   * once. A long monologue is answered after MAX_HOLD_MS anyway.
+   */
+  private scheduleTrigger(prepared: PreparedAnswer | null, turnText: string): void {
+    const now = this.deps.now();
+    const since = this.trigger?.since ?? now;
+    this.trigger = { prepared: prepared ?? this.trigger?.prepared ?? null, since };
+    const shape = turnShape(turnText);
+    const wanted = prepared ? Math.min(replyWaitMs(shape, this.timing), 300) : replyWaitMs(shape, this.timing);
+    const wait = Math.max(0, Math.min(wanted, MAX_HOLD_MS - (now - since)));
+    if (this.triggerTimer) clearTimeout(this.triggerTimer);
+    this.triggerTimer = setTimeout(() => this.fireTrigger(), wait);
+    this.deps.diag?.event('turn.wait', { shape, waitMs: wait });
+  }
+
+  private cancelTrigger(): void {
+    if (this.triggerTimer) clearTimeout(this.triggerTimer);
+    this.triggerTimer = null;
+    this.trigger = null;
+  }
+
+  private fireTrigger(): void {
+    const trigger = this.trigger;
+    this.triggerTimer = null;
+    this.trigger = null;
+    if (!trigger || this.state.phase !== 'live') return;
+    this.deps.diag?.timing('turn.wait', this.deps.now() - trigger.since);
+    this.suggest({ prepared: trigger.prepared, auto: true });
   }
 
   /** Writes happen one after another so an older save can never land last. */
@@ -358,6 +453,7 @@ export class MeetingSession {
       this.set({ error: 'Nothing heard from the call yet. Check that SARTHI can hear the call in Settings → Listening.' });
       return;
     }
+    this.cancelTrigger();
     this.suggest();
   }
 
@@ -375,18 +471,24 @@ export class MeetingSession {
     this.suggest({ refine: kind });
   }
 
-  /** What the client said since the owner last answered, and what it needs. */
-  private currentTarget(): ReplyTarget {
-    const turn = latestClientTurn(this.state.transcript);
-    const focus = turn.text || this.latestClientText;
-    const intent = analyseIntent(focus, turn.previous);
+  /**
+   * What the client said since the owner last answered, and what it needs.
+   * With `since`, only the client's words from that point in the transcript:
+   * a waiting question covers what came after the answer before it.
+   */
+  private currentTarget(since = 0): ReplyTarget {
+    const transcript = this.state.transcript;
+    const turn = latestClientTurn(since > 0 ? transcript.slice(since) : transcript);
+    const previous = since > 0 ? ([...transcript.slice(0, since)].reverse().find((l) => !l.own)?.text ?? '') : turn.previous;
+    const focus = turn.text || (since > 0 ? '' : this.latestClientText);
+    const intent = analyseIntent(focus, previous);
     // A follow-up ("And for mobile?") is searched together with what it follows.
-    const query = intent.followUp && turn.previous ? `${turn.previous} ${focus}` : focus;
+    const query = intent.followUp && previous ? `${previous} ${focus}` : focus;
     const hits = this.knowledge.search(query);
     const codeHits = this.code.search(query, 4);
     return {
       focus,
-      guidance: intentGuidance(intent, turn.previous),
+      guidance: intentGuidance(intent, previous),
       labels: intentLabels(intent),
       knowledge: formatPassages(hits, LIMITS.knowledgeChars),
       sources: [...new Set(hits.map((h) => h.passage.docName))],
@@ -395,13 +497,58 @@ export class MeetingSession {
     };
   }
 
-  private suggest(opts: { prepared?: PreparedAnswer | null; auto?: boolean; refine?: RefineKind } = {}): void {
+  /**
+   * Ask for replies. An automatic request never takes the place of an
+   * answer the owner can still read: its question waits in the queue and is
+   * answered in the background. `again` writes the same question's answer
+   * once more (after a style change); `refine` rewrites it in place.
+   */
+  private suggest(opts: { prepared?: PreparedAnswer | null; auto?: boolean; refine?: RefineKind; again?: boolean } = {}): void {
     const refine = opts.refine && this.target ? opts.refine : undefined;
-    const target = refine ? this.target! : this.currentTarget();
-    // The same client words answered again by the automatic trigger would only flicker the screen.
-    if (opts.auto && !refine && target.focus === this.lastAsked && !this.state.error) return;
-    if (!refine) this.lastAsked = opts.auto ? target.focus : '';
+    const again = !refine && opts.again === true && this.target !== null;
+    const automatic = opts.auto === true && !refine;
+    const showing = hasReplies(this.state.suggestions);
+    // An answer the owner can still read is never replaced: the new question waits and is answered in the background.
+    // Even after the owner has spoken, an answer stays for a minimum time to be read.
+    const reading = this.repliesSince > 0 && this.deps.now() - this.repliesSince < MIN_READ_MS;
+    if (automatic && showing && (!this.ownerSpoke || reading)) {
+      this.queueQuestion(opts.prepared ?? null);
+      return;
+    }
+    const target = refine || again ? this.target! : this.currentTarget();
+
+    if (automatic) {
+      // Already answered, or already waiting: no second answer for the same words.
+      if (this.isKnownQuestion(target.focus)) {
+        this.deps.diag?.event('suggest.skipped', { why: 'duplicate' });
+        return;
+      }
+      // The same client words answered again by the automatic trigger would only flicker the screen.
+      if (target.focus === this.lastAsked && !this.state.error) return;
+    }
+
+    // The owner has spoken since the answer appeared, so it has been used: a newer question may take its place.
+    if (automatic && showing) this.archiveCurrent('used');
+    else if (!refine && !again && showing && !isSameTurn(this.state.lastClientText, target.focus)) this.archiveCurrent('ready');
+
+    if (!refine && !again) this.lastAsked = opts.auto ? target.focus : '';
+    const keep = refine || again ? this.currentId : null;
+    // A question still being written for the screen has nothing readable yet: its answer is replaced.
+    if (!keep && this.currentId) {
+      this.stopRun(this.currentId);
+      this.targets.delete(this.currentId);
+      this.coverage.delete(this.currentId);
+    }
+    const id = keep ?? newId();
+    if (!keep) {
+      this.currentId = id;
+      this.currentSince = this.deps.now();
+      this.ownerSpoke = false;
+      this.repliesSince = 0;
+    }
     this.target = target;
+    this.targets.set(id, target);
+    if (!keep) this.coverage.set(id, this.state.transcript.length);
 
     const prepared = refine
       ? this.state.prepared
@@ -409,21 +556,13 @@ export class MeetingSession {
         ? opts.prepared
         : (matchPrepared(this.latestClientText, this.prepared) ?? matchPrepared(target.focus, this.prepared));
     const current = this.state.suggestions;
-
-    this.suggestAbort?.abort();
-    const abort = new AbortController();
-    this.suggestAbort = abort;
-    const seq = ++this.suggestSeq;
-    const newest = () => seq === this.suggestSeq;
-    // Automatic replies are timed from when the client stopped talking.
-    const lastClient = [...this.state.transcript].reverse().find((l) => !l.own);
-    const startedAt = opts.auto && !refine && lastClient ? Math.min(lastClient.at, this.deps.now()) : this.deps.now();
-    let timed = false;
     this.set({
       // Rewritten replies take the place of the old ones only once they arrive.
       suggestions: refine ? current : {},
       suggesting: true,
       error: null,
+      errorKind: null,
+      aiNotice: null,
       provider: null,
       lastClientText: target.focus,
       prepared,
@@ -433,48 +572,375 @@ export class MeetingSession {
       replyMs: null,
       sources: target.sources,
       codeSources: target.codeSources,
+      currentId: id,
     });
+    this.deps.diag?.event('suggest.request', { auto: automatic, refine: Boolean(refine) });
+    this.generate(id, target, { auto: automatic, refine, current });
+  }
 
-    const transcript = this.state.transcript;
-    const user = buildSuggestUser(transcript, target.focus, {
+  /** Write the replies for one answer into whichever list it is in now. */
+  private generate(id: string, target: ReplyTarget, o: { auto: boolean; refine?: RefineKind; current: Suggestions }): void {
+    this.runs.get(id)?.abort();
+    const abort = new AbortController();
+    this.runs.set(id, abort);
+    const alive = () => this.runs.get(id) === abort;
+    // Automatic replies are timed from when the client stopped talking.
+    const lastClient = [...this.state.transcript].reverse().find((l) => !l.own);
+    const requestedAt = this.deps.now();
+    const startedAt = o.auto && !o.refine && lastClient ? Math.min(lastClient.at, requestedAt) : requestedAt;
+    const user = buildSuggestUser(this.state.transcript, target.focus, {
       guidance: target.guidance,
       knowledge: target.knowledge,
       code: target.code,
       hindi: this.state.hindi,
-      refine: refine ? { kind: refine, current } : undefined,
+      refine: o.refine ? { kind: o.refine, current: o.current } : undefined,
     });
     let text = '';
+    let timed = false;
     void (async () => {
       try {
         const settings = await this.deps.getSettings();
-        if (!newest()) return;
+        if (!alive()) return;
         await this.deps.run(
           'live',
           { system: this.system, user, maxTokens: MAX_TOKENS.suggest, signal: abort.signal },
           settings,
           {
             onDelta: (t) => {
-              if (!newest()) return;
+              if (!alive()) return;
               text += t;
               const parsed = parseSuggestions(text);
-              if (refine && Object.keys(parsed).length === 0) return;
+              if (o.refine && Object.keys(parsed).length === 0) return;
               // A rewrite asks for new replies only; the Hindi meaning of the client's words stays.
-              if (refine && current.hindi && !parsed.hindi) parsed.hindi = current.hindi;
+              if (o.refine && o.current.hindi && !parsed.hindi) parsed.hindi = o.current.hindi;
               const first = !timed && Object.keys(parsed).length > 0;
-              if (first) timed = true;
-              this.set(first ? { suggestions: parsed, replyMs: this.deps.now() - startedAt } : { suggestions: parsed });
+              if (first) {
+                timed = true;
+                this.deps.diag?.timing('suggest.firstReply', this.deps.now() - startedAt);
+                this.deps.diag?.timing('ai.firstToken', this.deps.now() - requestedAt);
+              }
+              this.patchCard(id, first ? { suggestions: parsed, replyMs: this.deps.now() - startedAt } : { suggestions: parsed });
             },
             onProvider: (provider) => {
-              if (newest()) this.set({ provider });
+              if (alive()) this.patchCard(id, { provider });
+            },
+            onStatus: (status) => {
+              if (alive()) this.onAiStatus(status);
             },
           },
         );
-        if (newest()) this.set({ suggesting: false, refining: null });
+        if (alive()) {
+          this.deps.diag?.timing('suggest.total', this.deps.now() - requestedAt);
+          this.patchCard(id, { suggesting: false });
+        }
       } catch (error) {
-        if (!newest()) return;
-        this.set({ suggesting: false, refining: null, error: errorMessage(error) || null });
+        if (!alive()) return;
+        this.deps.diag?.event('ai.failed', { reason: error instanceof ProviderError ? (error.status ?? error.kind ?? 'network').toString() : 'network' });
+        this.patchCard(id, { suggesting: false, error: errorMessage(error) || null });
+      } finally {
+        if (this.runs.get(id) === abort) this.runs.delete(id);
       }
     })();
+  }
+
+  /** A calm note while the AI recovers, so a hiccup is not mistaken for a lost meeting. */
+  private onAiStatus(status: AiStatus): void {
+    const name = PROVIDER_NAMES[status.provider];
+    this.deps.diag?.event(`ai.${status.kind}`, {
+      provider: status.provider,
+      ...('reason' in status ? { reason: status.reason } : {}),
+      ...('to' in status ? { to: status.to } : {}),
+      ...('attempt' in status ? { attempt: status.attempt } : {}),
+    });
+    const text =
+      status.kind === 'retry'
+        ? `${name} is slow. Trying again…`
+        : status.kind === 'slow'
+          ? `${name} is slow. Trying another way…`
+          : status.kind === 'switch'
+            ? `${name} did not answer. Switching to ${PROVIDER_NAMES[status.to]}…`
+            : `Answered by ${name} after a hiccup.`;
+    this.set({ aiNotice: { kind: status.kind === 'recovered' ? 'ok' : 'info', text } });
+  }
+
+  // ---- Answers: the one on screen, the questions waiting, the ones before.
+
+  private resetCards(): void {
+    this.cancelTrigger();
+    for (const abort of this.runs.values()) abort.abort();
+    this.runs.clear();
+    this.targets.clear();
+    this.coverage.clear();
+    this.currentId = null;
+    this.currentSince = 0;
+    this.ownerSpoke = false;
+    this.repliesSince = 0;
+  }
+
+  private stopRun(id: string): void {
+    this.runs.get(id)?.abort();
+    this.runs.delete(id);
+  }
+
+  /** An answer for this question is on screen, waiting, or was shown a moment ago. */
+  private isKnownQuestion(focus: string): boolean {
+    const now = this.deps.now();
+    const known: string[] = [];
+    if (this.currentId && hasReplies(this.state.suggestions)) known.push(this.state.lastClientText);
+    known.push(...this.state.pending.map((c) => c.question));
+    known.push(...this.state.history.filter((c) => now - c.createdAt < DUPLICATE_WINDOW_MS).map((c) => c.question));
+    if (this.state.pinned) known.push(this.state.pinned.question);
+    return known.some((question) => isRepeat(focus, question));
+  }
+
+  /**
+   * A new question while an answer is on screen: answer it in the background
+   * and keep it waiting. It covers only what the client said after the
+   * answer before it. A waiting answer that is still being written is
+   * written again for the longer question instead of starting another.
+   */
+  private queueQuestion(prepared: PreparedAnswer | null): void {
+    const now = this.deps.now();
+    const fresh = this.state.pending.filter((c) => now - c.createdAt < PENDING_MAX_AGE_MS);
+    const last = fresh.at(-1);
+    const supersede = last !== undefined && !hasReplies(last.suggestions);
+    const before = supersede ? fresh.at(-2) : last;
+    const since = (before ? this.coverage.get(before.id) : undefined) ?? this.coverage.get(this.currentId ?? '') ?? 0;
+    const target = this.currentTarget(since);
+    if (!target.focus.trim()) return;
+    if (this.isKnownQuestion(target.focus)) {
+      this.deps.diag?.event('suggest.skipped', { why: 'duplicate' });
+      return;
+    }
+
+    let id: string;
+    let pending: SuggestionCard[];
+    if (supersede && last) {
+      id = last.id;
+      this.stopRun(id);
+      pending = fresh.map((c) => (c.id === id ? { ...c, question: target.focus, suggestions: {}, suggesting: true, error: null, status: 'pending' as CardStatus } : c));
+    } else {
+      id = newId();
+      let list = fresh;
+      if (list.length >= MAX_PENDING) {
+        const [dropped, ...rest] = list;
+        list = rest;
+        if (dropped) this.retire({ ...dropped, suggesting: false, status: 'dismissed' });
+      }
+      pending = [
+        ...list,
+        {
+          id,
+          question: target.focus,
+          suggestions: {},
+          status: 'pending',
+          provider: null,
+          replyMs: null,
+          sources: target.sources,
+          codeSources: target.codeSources,
+          intent: target.labels,
+          prepared,
+          suggesting: true,
+          error: null,
+          createdAt: now,
+        },
+      ];
+    }
+    this.lastAsked = target.focus;
+    this.targets.set(id, target);
+    this.coverage.set(id, this.state.transcript.length);
+    this.set({ pending });
+    this.deps.diag?.event('card.pending', { waiting: pending.length });
+    this.generate(id, target, { auto: true, current: {} });
+  }
+
+  /** Put a card in the history (newest first) and forget what it needed. */
+  private retire(card: SuggestionCard): void {
+    const history = trim([card, ...this.state.history.filter((c) => c.id !== card.id)], MAX_HISTORY);
+    for (const old of this.state.history) if (!history.some((c) => c.id === old.id)) this.forget(old.id);
+    this.set({ history });
+  }
+
+  private forget(id: string): void {
+    if (id === this.currentId || this.state.pinned?.id === id || this.state.pending.some((c) => c.id === id)) return;
+    this.stopRun(id);
+    this.targets.delete(id);
+    this.coverage.delete(id);
+  }
+
+  /** Send changes about one answer to wherever that answer is now. */
+  private patchCard(id: string, patch: Partial<Pick<SuggestionCard, 'suggestions' | 'provider' | 'replyMs' | 'suggesting' | 'error'>>): void {
+    if (id === this.currentId) {
+      const top: Partial<SessionState> = {};
+      if (patch.suggestions !== undefined) {
+        top.suggestions = patch.suggestions;
+        if (this.repliesSince === 0 && hasReplies(patch.suggestions)) this.repliesSince = this.deps.now();
+      }
+      if (patch.provider !== undefined) top.provider = patch.provider;
+      if (patch.replyMs !== undefined) top.replyMs = patch.replyMs;
+      if (patch.suggesting !== undefined) {
+        top.suggesting = patch.suggesting;
+        if (!patch.suggesting) top.refining = null;
+      }
+      if (patch.error !== undefined) {
+        top.error = patch.error;
+        top.errorKind = patch.error ? 'ai' : null;
+      }
+      this.set(top);
+      return;
+    }
+    const update = (c: SuggestionCard): SuggestionCard => (c.id === id ? { ...c, ...patch, status: patch.suggesting === false && c.status === 'pending' ? 'ready' : c.status } : c);
+    if (this.state.pinned?.id === id) this.set({ pinned: update(this.state.pinned) });
+    else if (this.state.pending.some((c) => c.id === id)) this.set({ pending: this.state.pending.map(update) });
+    else if (this.state.history.some((c) => c.id === id)) this.set({ history: this.state.history.map(update) });
+  }
+
+  /** The answer on screen as a card. */
+  private currentCard(status: CardStatus): SuggestionCard | null {
+    if (!this.currentId) return null;
+    return {
+      id: this.currentId,
+      question: this.state.lastClientText,
+      suggestions: this.state.suggestions,
+      status,
+      provider: this.state.provider,
+      replyMs: this.state.replyMs,
+      sources: this.state.sources,
+      codeSources: this.state.codeSources,
+      intent: this.state.intent,
+      prepared: this.state.prepared,
+      suggesting: this.state.suggesting,
+      error: this.state.error,
+      createdAt: this.currentSince,
+    };
+  }
+
+  /** Nothing on screen: the session listens for the next question. */
+  private clearScreen(): void {
+    this.currentId = null;
+    this.target = null;
+    this.ownerSpoke = false;
+    this.repliesSince = 0;
+    this.set({
+      suggestions: {},
+      suggesting: false,
+      provider: null,
+      replyMs: null,
+      prepared: null,
+      sources: [],
+      codeSources: [],
+      intent: [],
+      refining: null,
+      error: null,
+      errorKind: null,
+      currentId: null,
+    });
+  }
+
+  /** Take the answer off the screen into the history (an answer with nothing to read is dropped). */
+  private archiveCurrent(status: CardStatus): void {
+    const card = this.currentCard(status);
+    if (!card) return;
+    // A rewrite or an answer still being written stops here; what has arrived stays.
+    if (card.suggesting) this.stopRun(card.id);
+    if (hasReplies(card.suggestions)) {
+      this.retire({ ...card, suggesting: false });
+      this.deps.diag?.event(`card.${status}`);
+    } else {
+      this.stopRun(card.id);
+      this.targets.delete(card.id);
+      this.coverage.delete(card.id);
+    }
+    this.clearScreen();
+  }
+
+  /** Put a waiting or earlier answer on screen. */
+  private showCard(card: SuggestionCard): void {
+    this.currentId = card.id;
+    this.currentSince = this.deps.now();
+    this.ownerSpoke = false;
+    this.repliesSince = hasReplies(card.suggestions) ? this.deps.now() : 0;
+    this.target = this.targets.get(card.id) ?? null;
+    this.set({
+      suggestions: card.suggestions,
+      lastClientText: card.question,
+      provider: card.provider,
+      replyMs: card.replyMs,
+      sources: card.sources,
+      codeSources: card.codeSources,
+      intent: card.intent,
+      prepared: card.prepared,
+      suggesting: card.suggesting,
+      error: card.error,
+      errorKind: card.error ? 'ai' : null,
+      aiNotice: null,
+      refining: null,
+      skipped: null,
+      currentId: card.id,
+    });
+  }
+
+  /** The next question that is still worth answering comes to the screen. */
+  private promoteNext(): void {
+    const now = this.deps.now();
+    const waiting = this.state.pending.filter((c) => now - c.createdAt < PENDING_MAX_AGE_MS);
+    for (const old of this.state.pending) if (!waiting.includes(old)) this.retire({ ...old, status: 'dismissed' });
+    const [next, ...rest] = waiting;
+    this.set({ pending: rest });
+    if (next) {
+      this.showCard(next);
+      this.deps.diag?.event('card.shown', { waiting: rest.length });
+    }
+  }
+
+  /** The owner used this answer: it goes to the history and the next waiting question comes up. */
+  markUsed(): void {
+    if (this.state.phase !== 'live' || !this.currentId) return;
+    this.archiveCurrent('used');
+    this.promoteNext();
+  }
+
+  /** The owner does not want this answer. */
+  dismissSuggestion(): void {
+    if (this.state.phase !== 'live' || !this.currentId) return;
+    this.archiveCurrent('dismissed');
+    this.promoteNext();
+  }
+
+  /** Keep this answer in its own place until it is unpinned; the screen is free for the next question. */
+  pin(): void {
+    const card = this.currentCard('pinned');
+    if (this.state.phase !== 'live' || !card || !hasReplies(card.suggestions)) return;
+    if (this.state.pinned) this.retire({ ...this.state.pinned, status: 'ready' });
+    // Its request keeps writing into the pinned card if it has not finished.
+    this.set({ pinned: card });
+    this.deps.diag?.event('card.pinned');
+    this.clearScreen();
+    this.promoteNext();
+  }
+
+  unpin(): void {
+    const pinned = this.state.pinned;
+    if (!pinned) return;
+    this.set({ pinned: null });
+    if (hasReplies(this.state.suggestions) || this.state.suggesting) this.retire({ ...pinned, status: 'ready' });
+    else this.showCard({ ...pinned, status: 'displayed' });
+  }
+
+  /** Bring a waiting or earlier answer to the screen; the one on screen goes to the history, not lost. */
+  showSuggestion(id: string): void {
+    if (this.state.phase !== 'live') return;
+    const card = this.state.pending.find((c) => c.id === id) ?? this.state.history.find((c) => c.id === id);
+    if (!card) return;
+    const fromPending = this.state.pending.some((c) => c.id === id);
+    this.set({
+      pending: fromPending ? this.state.pending.filter((c) => c.id !== id) : this.state.pending,
+      history: fromPending ? this.state.history : this.state.history.filter((c) => c.id !== id),
+    });
+    if (hasReplies(this.state.suggestions)) this.archiveCurrent('ready');
+    else if (this.currentId) this.stopRun(this.currentId);
+    this.showCard(card);
+    this.deps.diag?.event('card.browsed');
   }
 
   async quickType(rough: string): Promise<void> {
@@ -513,7 +979,7 @@ export class MeetingSession {
       if (current()) this.set({ quickType: { rough: note, result: text.trim(), busy: false } });
     } catch (error) {
       if (!current()) return;
-      this.set({ quickType: { rough: note, result: text.trim(), busy: false }, error: errorMessage(error) || null });
+      this.set({ quickType: { rough: note, result: text.trim(), busy: false }, error: errorMessage(error) || null, errorKind: 'ai' });
     }
   }
 
@@ -548,7 +1014,7 @@ export class MeetingSession {
       if (current()) this.set({ screen: { question: q, ...splitScreenAnswer(text), busy: false } });
     } catch (error) {
       if (!current()) return;
-      this.set({ screen: { question: q, ...splitScreenAnswer(text), busy: false }, error: errorMessage(error) || null });
+      this.set({ screen: { question: q, ...splitScreenAnswer(text), busy: false }, error: errorMessage(error) || null, errorKind: 'ai' });
     }
   }
 
@@ -665,13 +1131,27 @@ export class MeetingSession {
     })();
   }
 
-  /** Save the transcript, then write the summary. Always resolves once the transcript is safe. */
+  /**
+   * Stop the meeting and save the transcript, then write the notes. Resolves
+   * when the notes are done (or failed); the transcript is safe before that.
+   * Use `endNow` to carry on without waiting for the notes.
+   */
   async end(): Promise<Meeting> {
+    const meeting = await this.endNow();
+    await this.summaryDone;
+    return this.meeting ?? meeting;
+  }
+
+  /**
+   * Stop the meeting and save the transcript. The notes are written in the
+   * background, so a slow AI model never keeps the owner from starting the
+   * next session: the meeting is already "ended" and safe.
+   */
+  async endNow(): Promise<Meeting> {
     if (!this.meeting) throw new Error('No meeting is running.');
-    if (this.state.phase === 'ended') return this.meeting;
+    if (this.state.phase === 'ended' || this.state.phase === 'ending') return this.meeting;
     this.set({ phase: 'ending', suggesting: false });
-    this.suggestSeq++;
-    this.suggestAbort?.abort();
+    this.resetCards();
     this.quickAbort?.abort();
     this.screenAbort?.abort();
     this.voiceAbort?.abort();
@@ -680,15 +1160,28 @@ export class MeetingSession {
     this.saveDraft();
     await this.saving;
 
-    let error: string | null = null;
-    if (this.meeting.transcript.length > 0) {
-      try {
-        this.meeting = await summarise(this.deps, this.meeting);
-      } catch (e) {
-        error = `The meeting is saved, but the summary could not be written. ${errorMessage(e)}`.trim();
-      }
-    }
-    this.set({ phase: 'ended', meeting: this.meeting, error });
+    const hasLines = this.meeting.transcript.length > 0;
+    this.set({ phase: 'ended', meeting: this.meeting, error: null, errorKind: null, summarising: hasLines });
+    this.summaryDone = hasLines ? this.writeSummary(this.meeting) : Promise.resolve();
     return this.meeting;
+  }
+
+  /** The notes for a saved meeting, written in the background. Failing here never loses the meeting. */
+  private async writeSummary(saved: Meeting): Promise<void> {
+    this.deps.diag?.event('summary.start');
+    const started = this.deps.now();
+    try {
+      const done = await summarise(this.deps, saved);
+      this.meeting = done;
+      this.deps.diag?.timing('summary.total', this.deps.now() - started);
+      this.set({ meeting: done, summarising: false });
+    } catch (e) {
+      this.deps.diag?.event('summary.failed');
+      this.set({
+        summarising: false,
+        error: `The meeting is saved, but the summary could not be written. ${errorMessage(e)}`.trim(),
+        errorKind: 'ai',
+      });
+    }
   }
 }

@@ -1,5 +1,6 @@
 import type { RefineKind } from '../core/meeting/prompts';
 import type { DetectedCall } from '../core/audio/calls';
+import type { AiStatus } from '../core/ai/types';
 import type { VoiceMode, VoiceTarget } from '../core/meeting/voice';
 import type { ExcludeRules } from '../core/project/files';
 import type { IncomingFile } from '../core/project/indexer';
@@ -9,10 +10,12 @@ import type { WireError } from './wire';
 /** A streamed AI answer, sent from the main process to the window that asked. */
 export interface AiEvent {
   id: string;
-  type: 'provider' | 'delta' | 'done' | 'error';
+  type: 'provider' | 'delta' | 'done' | 'error' | 'status';
   provider?: ProviderId;
   text?: string;
   error?: WireError;
+  /** A retry, a switch to another provider, or a recovery (type 'status'). */
+  status?: AiStatus;
 }
 
 export interface AiRequest {
@@ -35,6 +38,12 @@ export type CopilotAction =
   | { type: 'dismissScreen' }
   | { type: 'setHindi'; on: boolean }
   | { type: 'quickType'; text: string }
+  | { type: 'reconnectCall' }
+  | { type: 'pinSuggestion' }
+  | { type: 'unpinSuggestion' }
+  | { type: 'useSuggestion' }
+  | { type: 'dismissSuggestion' }
+  | { type: 'showSuggestion'; id: string }
   | { type: 'readAloud'; text: string }
   | { type: 'voiceStart'; mode: VoiceMode; target: VoiceTarget }
   | { type: 'voiceStop' }

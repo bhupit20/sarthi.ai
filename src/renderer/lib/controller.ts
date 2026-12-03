@@ -10,6 +10,7 @@ import { VOICE_MODEL } from '../audio/models';
 import { VoiceRecorder } from '../audio/voice';
 import { cleanTranscript } from '../../core/audio/transcript';
 import { MAX_VOICE_MS, MIN_VOICE_MS, spokenLanguage, type VoiceMode, type VoiceTarget } from '../../core/meeting/voice';
+import { Diagnostics, type DiagReport } from '../../core/diagnostics/diagnostics';
 import { sarthi } from './bridge';
 
 export interface LiveSnapshot {
@@ -60,7 +61,15 @@ export class SessionController {
   private callEndedAt: number | null = null;
   private wordsPerMinute = SPEECH_RATES.normal;
 
-  constructor(private readonly deps: SessionDeps) {
+  /** Counts and timings of this meeting (never words), for the diagnostics report. */
+  readonly diag = new Diagnostics();
+  private checks = 0;
+
+  constructor(
+    private readonly deps: SessionDeps,
+    /** Where reports are kept after a meeting and now and then during it. */
+    private readonly reports?: { save(meetingId: string, report: DiagReport): Promise<void> },
+  ) {
     this.transcriber = new Transcriber((model) => {
       this.engine?.modelStatus(model);
       if (!this.engine) this.set({ engine: { ...this.snapshot.engine, model } });
@@ -95,16 +104,19 @@ export class SessionController {
   }
 
   async start(clientId: string): Promise<void> {
-    await this.begin((s) => s.start(clientId, ''), clientId);
+    await this.begin((s) => s.start(clientId, ''), clientId, false);
   }
 
   async resume(meeting: Meeting): Promise<void> {
-    await this.begin((s) => s.resume(meeting), meeting.clientId);
+    await this.begin((s) => s.resume(meeting), meeting.clientId, true);
   }
 
-  private async begin(run: (s: MeetingSession) => Promise<void>, clientId: string): Promise<void> {
+  private async begin(run: (s: MeetingSession) => Promise<void>, clientId: string, resumed: boolean): Promise<void> {
     if (this.isLive()) throw new Error('A session is already running.');
-    const session = new MeetingSession(this.deps);
+    this.diag.reset();
+    this.checks = 0;
+    this.diag.event('session.start', { resumed });
+    const session = new MeetingSession({ ...this.deps, diag: this.diag });
     await run(session);
     const settings = await this.deps.getSettings();
     const client = await this.deps.db.getClient(clientId);
@@ -127,6 +139,7 @@ export class SessionController {
       transcriber: this.transcriber,
       pauseMs: Math.min(settings.pauseMs, 1200),
       listenToMic: settings.listenToMic,
+      diag: this.diag,
       testCallAudioUrl: sarthi().test?.callAudioUrl,
       checkCallPermission: async () => (await sarthi().permissions.status()).screen === 'granted',
       onVoice: (source) => {
@@ -176,12 +189,19 @@ export class SessionController {
   /** Ask after a quiet spell; end and save the meeting after a long one. */
   checkQuiet(now = Date.now()): void {
     if (this.snapshot.session?.phase !== 'live') return;
+    this.checks++;
+    // About once a minute: how much memory this window uses; every five minutes the report is kept, in case of a crash.
+    if (this.checks % 4 === 0) {
+      const memory = (performance as unknown as { memory?: { usedJSHeapSize: number } }).memory;
+      if (memory) this.diag.sampleMemory(memory.usedJSHeapSize);
+    }
+    if (this.checks % 20 === 0) this.keepReport();
     if (this.callEndedAt !== null && now - this.callEndedAt >= CALL_ENDED_AUTO_END_MS) {
-      void this.end();
+      void this.end('call-ended');
       return;
     }
     const action = quietAction(now - this.lastSpeechAt);
-    if (action === 'end') void this.end();
+    if (action === 'end') void this.end('silence');
     else if (action === 'ask' && !this.snapshot.quiet) this.set({ quiet: true });
   }
 
@@ -241,6 +261,32 @@ export class SessionController {
 
   stopReading(): void {
     sarthi().speech.stop();
+  }
+
+  /** Connect the call audio again (the meeting, its transcript and the microphone are not touched). */
+  reconnectCall(): void {
+    void this.engine?.reconnectCall();
+  }
+
+  /** The owner used the answer on screen; the next waiting question comes up. */
+  markUsed(): void {
+    this.session?.markUsed();
+  }
+
+  dismissSuggestion(): void {
+    this.session?.dismissSuggestion();
+  }
+
+  pin(): void {
+    this.session?.pin();
+  }
+
+  unpin(): void {
+    this.session?.unpin();
+  }
+
+  showSuggestion(id: string): void {
+    this.session?.showSuggestion(String(id));
   }
 
   /** In 'auto' mode, new replies (not rewrites) are read as soon as the Short one is complete. */
@@ -361,8 +407,16 @@ export class SessionController {
     if (this.snapshot.voiceSince !== undefined) this.set({ voiceSince: undefined });
   }
 
-  async end(): Promise<void> {
+  /** Keep the report of this meeting so far (best effort; it never blocks the meeting). */
+  private keepReport(): void {
+    const id = this.snapshot.session?.meeting?.id;
+    if (id && this.reports) void this.reports.save(id, this.diag.report()).catch(() => {});
+  }
+
+  /** `reason` says who ended it: the owner, the call app ending, or long silence. */
+  async end(reason: 'owner' | 'call-ended' | 'silence' = 'owner'): Promise<void> {
     if (!this.session || !this.isLive()) return;
+    this.diag.event('session.end', { reason });
     if (this.snapshot.speaking) this.stopReading();
     this.voiceReset();
     this.stopQuietWatch();
@@ -371,7 +425,9 @@ export class SessionController {
     await this.engine?.flush();
     this.engine?.stop();
     this.engine = null;
-    await this.session.end();
+    // The meeting is saved at once; its notes are written in the background, so a slow AI never blocks the next session.
+    await this.session.endNow();
+    this.keepReport();
   }
 
   /** Back to no session, after the summary has been shown. */

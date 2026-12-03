@@ -52,7 +52,7 @@ describe('runJob', () => {
   const go = (s: Settings, providers: Record<ProviderId, Provider>, signal?: AbortSignal) => {
     const deltas: string[] = [];
     const used: ProviderId[] = [];
-    const done = runJob('live', { ...base, signal }, s, { onDelta: (t) => deltas.push(t), onProvider: (p) => used.push(p) }, { providers, firstTokenTimeoutMs: 4000 });
+    const done = runJob('live', { ...base, signal }, s, { onDelta: (t) => deltas.push(t), onProvider: (p) => used.push(p) }, { providers, firstTokenTimeoutMs: 4000, sleep: async () => {} });
     return { deltas, used, done };
   };
 

@@ -972,3 +972,119 @@ details > .follow-up {
   align-items: center;
   gap: var(--space-1);
 }
+
+/* The queue: Pin / Used / Dismiss, a pinned answer, questions waiting, earlier answers. */
+.queue {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.queue-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.queue-actions .btn {
+  flex: 1;
+  min-width: 88px;
+}
+
+.pinned {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-3);
+  border: 1px solid var(--honey-text);
+  border-radius: var(--radius);
+  background: var(--inset);
+}
+
+.pinned .reply-label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.queue-question {
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
+/* Waiting questions are marked by words and a count, never by colour alone. */
+.waiting {
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--inset);
+}
+
+.waiting-title {
+  margin: 0 0 var(--space-2);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+.waiting ul,
+.earlier ul {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.waiting-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.waiting-question {
+  flex: 1;
+  min-width: 140px;
+  font-size: var(--text-sm);
+}
+
+.waiting-state {
+  font-size: var(--text-xs);
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.earlier summary {
+  min-height: var(--hit);
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+.ai-notice {
+  margin: 0;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.ai-notice-ok {
+  color: var(--success);
+}
+
+.report {
+  max-height: 360px;
+  overflow: auto;
+  margin: var(--space-2) 0;
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--inset);
+  font-size: var(--text-xs);
+  white-space: pre;
+}

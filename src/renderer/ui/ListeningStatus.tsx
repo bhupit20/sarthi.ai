@@ -1,4 +1,4 @@
-import type { EngineStatus } from '../audio/engine';
+import { CALL_QUIET_HELP, CALL_STOPPED_HELP, MIC_STOPPED_HELP, type EngineStatus } from '../audio/engine';
 import { sarthi } from '../lib/bridge';
 import { Banner } from './ui';
 
@@ -28,6 +28,8 @@ export interface QuietPrompt {
   callEnded?: string;
   onEnd(): void;
   onKeep(): void;
+  /** Connect the call audio again. */
+  onReconnect?(): void;
 }
 
 export function ListeningStatus({ engine, compact = false, quiet }: { engine: EngineStatus; compact?: boolean; quiet?: QuietPrompt }) {
@@ -46,8 +48,16 @@ export function ListeningStatus({ engine, compact = false, quiet }: { engine: En
   return (
     <div className="stack">
       <div className="chips">
-        <Chip label="Call" state={STREAM[engine.call].state} text={STREAM[engine.call].text} />
-        <Chip label="Mic" state={STREAM[engine.mic].state} text={STREAM[engine.mic].text} />
+        <Chip
+          label="Call"
+          state={engine.callError === CALL_STOPPED_HELP ? 'wait' : STREAM[engine.call].state}
+          text={engine.callError === CALL_STOPPED_HELP ? 'reconnecting' : STREAM[engine.call].text}
+        />
+        <Chip
+          label="Mic"
+          state={engine.micError === MIC_STOPPED_HELP ? 'wait' : STREAM[engine.mic].state}
+          text={engine.micError === MIC_STOPPED_HELP ? 'reconnecting' : STREAM[engine.mic].text}
+        />
         {!compact && <Chip label="Speech model" state={modelState} text={modelText} />}
       </div>
       {quiet?.callEnded ? (
@@ -77,23 +87,33 @@ export function ListeningStatus({ engine, compact = false, quiet }: { engine: En
         </Banner>
       )}
       {engine.callError && (
-        <Banner kind="warning">
+        <Banner kind={engine.callError === CALL_STOPPED_HELP || engine.callError === CALL_QUIET_HELP ? 'info' : 'warning'}>
           <span>{engine.callError}</span>
           <span className="row">
-            <button className="btn" onClick={() => sarthi().permissions.openSettings('screen')}>
-              Open System Settings
-            </button>
+            {engine.callError === CALL_STOPPED_HELP || engine.callError === CALL_QUIET_HELP ? (
+              quiet?.onReconnect && (
+                <button className="btn" onClick={quiet.onReconnect}>
+                  Reconnect call audio
+                </button>
+              )
+            ) : (
+              <button className="btn" onClick={() => sarthi().permissions.openSettings('screen')}>
+                Open System Settings
+              </button>
+            )}
           </span>
         </Banner>
       )}
       {engine.micError && (
-        <Banner kind="warning">
+        <Banner kind={engine.micError === MIC_STOPPED_HELP ? 'info' : 'warning'}>
           <span>{engine.micError}</span>
-          <span className="row">
-            <button className="btn" onClick={() => sarthi().permissions.openSettings('microphone')}>
-              Open System Settings
-            </button>
-          </span>
+          {engine.micError !== MIC_STOPPED_HELP && (
+            <span className="row">
+              <button className="btn" onClick={() => sarthi().permissions.openSettings('microphone')}>
+                Open System Settings
+              </button>
+            </span>
+          )}
         </Banner>
       )}
       {model.state === 'error' && (

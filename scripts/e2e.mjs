@@ -170,6 +170,13 @@ try {
   await copilot.getByText('Writing…').first().waitFor({ timeout: 5000 }).catch(() => {});
   await copilot.getByText('Sure, I can have it ready by Friday.').waitFor();
   check(true, 'Suggest now from the copilot asks again');
+  // An answer can be kept: pinned from the copilot, then put back.
+  await copilot.getByRole('button', { name: 'Pin', exact: true }).click();
+  await copilot.getByRole('region', { name: 'Pinned answer' }).waitFor();
+  check(true, 'an answer can be pinned from the copilot');
+  await copilot.getByRole('button', { name: 'Unpin', exact: true }).click();
+  await copilot.getByText('Sure, I can have it ready by Friday.').first().waitFor();
+  check(true, 'a pinned answer can be put back on screen');
   await copilot.getByRole('button', { name: 'Shorter' }).click();
   await copilot.getByRole('button', { name: 'Shorter' }).waitFor();
   await copilot.getByText('Sure, I can have it ready by Friday.').waitFor();
@@ -210,7 +217,7 @@ try {
   await copilot.waitForTimeout(6000); // the recording is 5.5 s long
   const stopped = Date.now();
   await copilot.getByRole('button', { name: 'Stop recording' }).click();
-  await copilot.locator('.voice-heard').waitFor({ timeout: 180000 });
+  await copilot.locator('.voice-heard').waitFor({ timeout: 300000 });
   const heard = await copilot.locator('.voice-heard').innerText();
   console.log('     heard:', JSON.stringify(heard), `(${((Date.now() - stopped) / 1000).toFixed(1)} s after Stop, incl. first model load)`);
   check(/technical/i.test(heard) && /module/i.test(heard), 'a Hindi instruction is transcribed on this Mac');
@@ -259,8 +266,12 @@ try {
   check(true, 'the end of the Zoom call is noticed during the session');
   await copilot.locator('.quiet-prompt').getByRole('button', { name: 'End meeting' }).click();
   await dash.getByRole('heading', { name: 'Session saved' }).waitFor({ timeout: 30000 });
-  check(await dash.getByText('First version by Friday').isVisible(), 'the summary is shown after the session');
+  // The meeting is saved at once; the notes are written in the background and appear a moment later.
+  await dash.getByText('First version by Friday').first().waitFor({ timeout: 30000 });
+  check(await dash.getByText('First version by Friday').first().isVisible(), 'the summary is shown after the session');
+  await dash.getByText('I can have it ready by Friday.').first().waitFor({ timeout: 30000 });
   check(await dash.getByText('I can have it ready by Friday.').isVisible(), 'phrases to practise are shown');
+  await dash.getByText('I will: Send the first version').first().waitFor({ timeout: 30000 });
   check(await dash.getByText('I will: Send the first version').isVisible(), 'promises from the call wait for review');
   check(await dash.getByText(/SARTHI did not hear your own voice in this call/).isVisible(), 'coaching explains when your own voice was not heard');
   await shot('saved-1280');
@@ -348,6 +359,35 @@ try {
     await sizeWindow('dashboard', width, 820);
     await dash.waitForTimeout(200);
     check(await fits(dash), `Projects fits ${width}px without sideways scrolling`);
+  }
+  // Meeting Preparation: a Hindi voice briefing, a generated document, saving, and comparing with the meeting above.
+  await sizeWindow('dashboard', 1280, 820);
+  await dash.getByRole('button', { name: 'Meeting Preparation', exact: true }).click();
+  await dash.getByLabel('Client', { exact: true }).selectOption({ label: 'Acme Co' });
+  await dash.getByLabel('Project', { exact: true }).selectOption({ label: 'FacilityMate' });
+  check(true, 'the Meeting Preparation page opens for a client and project');
+  await dash.getByRole('button', { name: 'Record briefing' }).click();
+  await dash.waitForTimeout(6500); // the recording is 5.5 s long
+  await dash.getByRole('button', { name: /Stop and transcribe/ }).click();
+  await dash.waitForFunction(() => /module/i.test(document.querySelector('#prep-briefing')?.value ?? ''), null, { timeout: 480000 });
+  check(true, 'a Hindi briefing is transcribed on this Mac into the preparation briefing');
+  await dash.getByLabel('Your briefing').fill('Call with Adrian about the Holiday Porter feature. Explain the backend, discuss location wise scheduling, confirm working hours, and ask about reporting requirements. The first version timeline matters most.');
+  await dash.getByRole('button', { name: 'Generate preparation' }).click();
+  await dash.waitForFunction(() => (document.querySelector('#prep-agenda')?.value ?? '').includes('first version timeline'), null, { timeout: 30000 });
+  check(true, 'a preparation is generated with an agenda');
+  check(await dash.getByText('Meeting strategy').isVisible(), 'the preparation shows strategy, expected questions and risks');
+  await dash.getByRole('button', { name: 'Save preparation' }).click();
+  await dash.getByText(/Saved\. You can reopen it here any time/).waitFor();
+  check(true, 'the preparation is saved and listed');
+  await dash.getByLabel('Meeting to compare').selectOption({ index: 1 });
+  await dash.getByRole('button', { name: 'Compare with this meeting' }).click();
+  await dash.getByText('Decisions confirmed in the meeting').waitFor();
+  check(await dash.getByText('First version by Friday').isVisible(), 'the outcome shows only decisions from the meeting itself');
+  await shot('preparation-1280');
+  for (const width of [900, 1280]) {
+    await sizeWindow('dashboard', width, 820);
+    await dash.waitForTimeout(200);
+    check(await fits(dash), `Meeting Preparation fits ${width}px without sideways scrolling`);
   }
   check(errors.length === 0, `no page errors${errors.length ? ': ' + errors.slice(0, 3).join(' | ') : ''}`);
 } catch (error) {

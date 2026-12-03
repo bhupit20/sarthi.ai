@@ -51,6 +51,7 @@ function Copilot() {
                   callEnded: live!.callEnded,
                   onEnd: () => api.copilot.act({ type: 'end' }),
                   onKeep: () => api.copilot.act({ type: 'keepListening' }),
+                  onReconnect: () => api.copilot.act({ type: 'reconnectCall' }),
                 }}
               />
             }
@@ -65,6 +66,11 @@ function Copilot() {
               end: () => api.copilot.act({ type: 'end' }),
               copy: (text) => void navigator.clipboard?.writeText(text),
               dismissError: () => api.copilot.act({ type: 'dismissError' }),
+              pinSuggestion: () => api.copilot.act({ type: 'pinSuggestion' }),
+              unpinSuggestion: () => api.copilot.act({ type: 'unpinSuggestion' }),
+              useSuggestion: () => api.copilot.act({ type: 'useSuggestion' }),
+              dismissSuggestion: () => api.copilot.act({ type: 'dismissSuggestion' }),
+              showSuggestion: (id) => api.copilot.act({ type: 'showSuggestion', id }),
               readAloud: (text) => api.copilot.act({ type: 'readAloud', text }),
               stopReading: () => api.copilot.act({ type: 'stopReading' }),
               voiceStart: (mode, target) => api.copilot.act({ type: 'voiceStart', mode, target }),

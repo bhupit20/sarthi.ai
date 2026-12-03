@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { CALL_APP_NAMES, type DetectedCall } from '../../core/audio/calls';
 import { buildQuickTypeUser } from '../../core/meeting/prompts';
+import { saveReport } from '../../core/diagnostics/store';
 import { SessionController } from '../lib/controller';
 import { sarthi } from '../lib/bridge';
 import { AnalyticsView } from '../ui/AnalyticsView';
@@ -10,6 +11,7 @@ import { DocumentsView } from '../ui/DocumentsView';
 import { extractText } from '../lib/extract';
 import { Icon, type IconName } from '../ui/icons';
 import { PracticeView } from '../ui/PracticeView';
+import { PreparationView } from '../ui/PreparationView';
 import { ProjectsView } from '../ui/ProjectsView';
 import { ConfirmProvider } from '../ui/ui';
 import { HomeView } from './HomeView';
@@ -17,7 +19,7 @@ import { LiveScreen } from './LiveScreen';
 import type { Services } from './services';
 import { SettingsView } from './SettingsView';
 
-export type View = 'home' | 'live' | 'clients' | 'projects' | 'documents' | 'answers' | 'practice' | 'analytics' | 'settings';
+export type View = 'home' | 'live' | 'preparation' | 'clients' | 'projects' | 'documents' | 'answers' | 'practice' | 'analytics' | 'settings';
 
 const NAV: Array<{ group: string; items: Array<{ view: View; label: string; icon: IconName }> }> = [
   {
@@ -25,6 +27,7 @@ const NAV: Array<{ group: string; items: Array<{ view: View; label: string; icon
     items: [
       { view: 'home', label: 'Home', icon: 'grid' },
       { view: 'live', label: 'Live session', icon: 'radio' },
+      { view: 'preparation', label: 'Meeting Preparation', icon: 'calendar' },
     ],
   },
   {
@@ -43,7 +46,10 @@ const NAV: Array<{ group: string; items: Array<{ view: View; label: string; icon
 
 export function App({ services }: { services: Services }) {
   const [view, setView] = useState<View>('home');
-  const controller = useMemo(() => new SessionController(services.deps), [services]);
+  const controller = useMemo(
+    () => new SessionController(services.deps, { save: (id, report) => saveReport(services.kv, id, report) }),
+    [services],
+  );
   const live = useSyncExternalStore(
     (fn) => controller.subscribe(fn),
     () => controller.get(),
@@ -62,6 +68,12 @@ export function App({ services }: { services: Services }) {
       else if (action.type === 'dismissScreen') controller.dismissScreen();
       else if (action.type === 'setHindi') controller.setHindi(action.on === true);
       else if (action.type === 'quickType') controller.quickType(action.text);
+      else if (action.type === 'reconnectCall') controller.reconnectCall();
+      else if (action.type === 'pinSuggestion') controller.pin();
+      else if (action.type === 'unpinSuggestion') controller.unpin();
+      else if (action.type === 'useSuggestion') controller.markUsed();
+      else if (action.type === 'dismissSuggestion') controller.dismissSuggestion();
+      else if (action.type === 'showSuggestion') controller.showSuggestion(String(action.id));
       else if (action.type === 'readAloud') controller.readAloud(String(action.text));
       else if (action.type === 'stopReading') controller.stopReading();
       else if (action.type === 'voiceStart') void controller.voiceStart(action.mode, action.target);
@@ -182,6 +194,11 @@ export function App({ services }: { services: Services }) {
           {view === 'live' && (
             <main>
               <LiveScreen controller={controller} live={live} onNavigate={setView} deps={services.deps} />
+            </main>
+          )}
+          {view === 'preparation' && (
+            <main>
+              <PreparationView deps={services.deps} />
             </main>
           )}
           {view === 'clients' && (
