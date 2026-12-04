@@ -51,6 +51,10 @@ const FRAMES_STOPPED_MS = 12_000;
 /** The call is quiet while the microphone is not: after this long, say so and try once more. */
 const CALL_QUIET_MS = 8 * 60_000;
 const CALL_QUIET_MIC_LINES = 6;
+/** Utterances waiting to be transcribed are capped; past this the oldest of my own lines go first. */
+export const MAX_QUEUE = 60;
+/** flush() never waits longer than this by default, so End and Suggest Now cannot hang on a stuck speech engine. */
+export const FLUSH_MAX_MS = 15_000;
 
 export const CALL_PERMISSION_HELP =
   'SARTHI cannot hear the call. In System Settings → Privacy & Security → Screen & System Audio Recording, turn SARTHI on, then press Start again.';
@@ -261,7 +265,13 @@ export class ListeningEngine {
     }
   }
 
-  /** Tests: play a recording, followed by silence, as if the client said it. */
+  /**
+   * Tests: play a recording, followed by silence, as if the client said it.
+   * Like a real call stream, the source keeps delivering (silent) audio after
+   * the recording ends. A bare buffer source stops delivering frames once it
+   * finishes, which the audio watchdog rightly treats as a dead stream and
+   * reconnects, replaying the recording every ~12 s, so the call never went quiet.
+   */
   private async playTestCall(url: string): Promise<void> {
     const context = this.context!;
     const data = await (await fetch(url)).arrayBuffer();
@@ -270,7 +280,13 @@ export class ListeningEngine {
     padded.copyToChannel(decoded.getChannelData(0), 0);
     const player = context.createBufferSource();
     player.buffer = padded;
-    this.attach('client', player);
+    const silence = context.createConstantSource();
+    silence.offset.value = 0;
+    const call = context.createGain();
+    player.connect(call);
+    silence.connect(call);
+    this.attach('client', call);
+    silence.start();
     player.start();
   }
 
@@ -285,6 +301,12 @@ export class ListeningEngine {
       this.micSinceClient++;
     }
     this.checkCallHeard();
+    if (this.queue.length >= MAX_QUEUE) {
+      // The speech engine has fallen far behind: keep the client's words, drop my own oldest lines first.
+      const mine = this.queue.findIndex((item) => item.source === 'me');
+      const [dropped] = this.queue.splice(mine >= 0 ? mine : 0, 1);
+      this.options.diag?.event('stt.dropped', { source: dropped!.source, queued: this.queue.length });
+    }
     this.queue.push({ source, utterance });
     this.set({ queued: this.queue.length });
     void this.work();
@@ -385,7 +407,7 @@ export class ListeningEngine {
     if (this.working) return;
     this.working = true;
     try {
-      while (this.queue.length) {
+      while (this.queue.length && !this.stopped) {
         // The client's words matter most: transcribe them first.
         const index = Math.max(0, this.queue.findIndex((item) => item.source === 'client'));
         const [item] = this.queue.splice(index, 1);
@@ -407,11 +429,23 @@ export class ListeningEngine {
     }
   }
 
-  /** Finish speech in progress and wait until everything heard is transcribed. */
-  async flush(): Promise<void> {
+  /**
+   * Finish speech in progress and wait until everything heard is transcribed,
+   * but never longer than `maxWaitMs`. Returns false if it gave up waiting.
+   */
+  async flush(maxWaitMs: number = FLUSH_MAX_MS): Promise<boolean> {
     for (const detector of this.detectors.values()) detector.flush(this.now());
-    if (!this.working && this.queue.length === 0) return;
-    await new Promise<void>((resolve) => this.idle.push(resolve));
+    if (!this.working && this.queue.length === 0) return true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const done = await Promise.race([
+      new Promise<boolean>((resolve) => this.idle.push(() => resolve(true))),
+      new Promise<boolean>((resolve) => {
+        timer = setTimeout(() => resolve(false), maxWaitMs);
+      }),
+    ]);
+    if (timer) clearTimeout(timer);
+    if (!done) this.options.diag?.event('stt.flush-timeout', { queued: this.queue.length });
+    return done;
   }
 
   stop(): void {
@@ -426,6 +460,9 @@ export class ListeningEngine {
     this.reconnectTimers.clear();
     for (const detector of this.detectors.values()) detector.flush(this.now());
     this.detectors.clear();
+    // Whatever is still waiting would be ignored anyway once stopped.
+    this.queue = [];
+    this.set({ queued: 0 });
     this.nodes.clear();
     this.streamOf.clear();
     this.streams.forEach((s) => s.getTracks().forEach((t) => t.stop()));

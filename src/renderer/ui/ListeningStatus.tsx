@@ -32,12 +32,25 @@ export interface QuietPrompt {
   onReconnect?(): void;
 }
 
-export function ListeningStatus({ engine, compact = false, quiet }: { engine: EngineStatus; compact?: boolean; quiet?: QuietPrompt }) {
+export function ListeningStatus({
+  engine,
+  compact = false,
+  quiet,
+  noFallback,
+}: {
+  engine: EngineStatus;
+  compact?: boolean;
+  quiet?: QuietPrompt;
+  /** Only one AI provider has a key: the warning to show. */
+  noFallback?: string;
+}) {
   const model = engine.model;
   const modelText =
     model.state === 'ready'
       ? 'ready'
-      : model.state === 'loading'
+      : model.restarting
+        ? 'restarting'
+        : model.state === 'loading'
         ? model.progress > 0 && model.progress < 1
           ? `downloading ${Math.round(model.progress * 100)}%`
           : 'loading'
@@ -59,10 +72,17 @@ export function ListeningStatus({ engine, compact = false, quiet }: { engine: En
           text={engine.micError === MIC_STOPPED_HELP ? 'reconnecting' : STREAM[engine.mic].text}
         />
         {!compact && <Chip label="Speech model" state={modelState} text={modelText} />}
+        {compact && noFallback && (
+          <span className="chip chip-wait" role="status" title={noFallback}>
+            <span className="chip-dot" aria-hidden="true" />
+            AI: no backup
+          </span>
+        )}
       </div>
+      {!compact && noFallback && <Banner kind="info">{noFallback}</Banner>}
       {quiet?.callEnded ? (
         <div className="banner banner-info quiet-prompt" role="status">
-          <span>Your {quiet.callEnded} call has ended. End and save the session? SARTHI does it on its own in 2 minutes.</span>
+          <span>Your {quiet.callEnded} call has ended. End and save the session? If nobody speaks, SARTHI does it on its own in a few minutes.</span>
           <span className="row">
             <button className="btn btn-primary" onClick={quiet.onEnd}>
               End meeting

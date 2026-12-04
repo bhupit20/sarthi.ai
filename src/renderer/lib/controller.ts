@@ -1,4 +1,4 @@
-import { CALL_ENDED_AUTO_END_MS, quietAction } from '../../core/audio/watch';
+import { liveWatch } from '../../core/audio/watch';
 import { CALL_APP_NAMES, type DetectedCall } from '../../core/audio/calls';
 import type { RefineKind } from '../../core/meeting/prompts';
 import { MeetingSession, type SessionDeps, type SessionState } from '../../core/meeting/session';
@@ -11,6 +11,7 @@ import { VoiceRecorder } from '../audio/voice';
 import { cleanTranscript } from '../../core/audio/transcript';
 import { MAX_VOICE_MS, MIN_VOICE_MS, spokenLanguage, type VoiceMode, type VoiceTarget } from '../../core/meeting/voice';
 import { Diagnostics, type DiagReport } from '../../core/diagnostics/diagnostics';
+import { fallbackWarning } from '../../core/ai/coverage';
 import { sarthi } from './bridge';
 
 export interface LiveSnapshot {
@@ -29,6 +30,8 @@ export interface LiveSnapshot {
   voiceModel?: TranscriberStatus;
   /** When the current spoken instruction started recording (ms), while recording. */
   voiceSince?: number;
+  /** Only one AI provider has a key, so there is no fallback (the warning to show), or undefined. */
+  noFallback?: string;
 }
 
 export const VOICE_MIC_HELP =
@@ -56,9 +59,16 @@ export class SessionController {
   private stopSession: (() => void) | null = null;
   private snapshot: LiveSnapshot;
   private listeners = new Set<(s: LiveSnapshot) => void>();
-  private lastSpeechAt = 0;
+  /**
+   * When voice was last detected on the call audio or the microphone. Voice
+   * detection, not transcription, so the silence rules still work while the
+   * speech model is slow, restarting or has crashed.
+   */
+  private lastVoiceAt = 0;
   private quietTimer: ReturnType<typeof setInterval> | null = null;
+  /** When the call app's meeting window went away (switching tabs hides it too), or null. */
   private callEndedAt: number | null = null;
+  private callEndedApp: DetectedCall['app'] | null = null;
   private wordsPerMinute = SPEECH_RATES.normal;
 
   /** Counts and timings of this meeting (never words), for the diagnostics report. */
@@ -73,7 +83,7 @@ export class SessionController {
     this.transcriber = new Transcriber((model) => {
       this.engine?.modelStatus(model);
       if (!this.engine) this.set({ engine: { ...this.snapshot.engine, model } });
-    }, sarthi().test?.modelHost);
+    }, sarthi().test?.modelHost, undefined, { diag: this.diag });
     this.voiceTranscriber = new Transcriber((voiceModel) => this.set({ voiceModel }), sarthi().test?.modelHost, VOICE_MODEL);
     this.recorder = new VoiceRecorder(sarthi().test?.voiceAudioUrl);
     this.snapshot = { session: null, engine: IDLE_ENGINE(this.transcriber.getStatus()), clientName: '' };
@@ -130,6 +140,14 @@ export class SessionController {
     });
     this.wordsPerMinute = SPEECH_RATES[settings.readAloudSpeed] ?? SPEECH_RATES.normal;
     this.set({ session: session.getState(), clientName: client?.name ?? '', readAloud: settings.readAloud });
+    void sarthi()
+      .keys.status()
+      .then((hasKey) => {
+        const noFallback = fallbackWarning(hasKey) ?? undefined;
+        if (noFallback) this.diag.event('ai.no-fallback');
+        if (this.session === session) this.set({ noFallback });
+      })
+      .catch(() => {});
 
     // Open the connection to the AI provider while the client is still talking.
     const { keys: _keys, ...publicSettings } = settings;
@@ -143,6 +161,7 @@ export class SessionController {
       testCallAudioUrl: sarthi().test?.callAudioUrl,
       checkCallPermission: async () => (await sarthi().permissions.status()).screen === 'granted',
       onVoice: (source) => {
+        this.heardVoice();
         if (source === 'client') warm();
       },
       onSpeech: (source, text, at) => {
@@ -165,8 +184,13 @@ export class SessionController {
   }
 
   private heardSpeech(): void {
-    this.lastSpeechAt = Date.now();
-    if (this.snapshot.quiet) this.set({ quiet: false });
+    this.heardVoice();
+  }
+
+  /** Someone is talking: the call is not over, whatever the window titles say. */
+  private heardVoice(): void {
+    this.lastVoiceAt = Date.now();
+    if (this.snapshot.quiet || this.snapshot.callEnded) this.set({ quiet: false, callEnded: undefined });
   }
 
   /**
@@ -177,13 +201,19 @@ export class SessionController {
     if (call) {
       if (this.callEndedAt !== null) {
         this.callEndedAt = null;
-        this.set({ callEnded: undefined });
+        this.callEndedApp = null;
+        this.diag.event('call.window-back');
+        if (this.snapshot.callEnded) this.set({ callEnded: undefined });
       }
       return;
     }
     if (this.snapshot.session?.phase !== 'live' || !endedApp) return;
+    // Only a hint: the window title also goes away when the owner switches tabs. Nothing is shown
+    // or ended until the call audio and microphone have been quiet too (see checkQuiet).
     this.callEndedAt = now;
-    this.set({ callEnded: CALL_APP_NAMES[endedApp] });
+    this.callEndedApp = endedApp;
+    this.diag.event('call.window-gone', { app: endedApp });
+    this.applyWatch(now);
   }
 
   /** Ask after a quiet spell; end and save the meeting after a long one. */
@@ -196,20 +226,28 @@ export class SessionController {
       if (memory) this.diag.sampleMemory(memory.usedJSHeapSize);
     }
     if (this.checks % 20 === 0) this.keepReport();
-    if (this.callEndedAt !== null && now - this.callEndedAt >= CALL_ENDED_AUTO_END_MS) {
-      void this.end('call-ended');
+    this.applyWatch(now);
+  }
+
+  /** End, ask whether the call ended, or show the quiet hint, from detected voice and the call window. */
+  private applyWatch(now: number): void {
+    if (this.snapshot.session?.phase !== 'live') return;
+    const watch = liveWatch({ endedAt: this.callEndedAt, lastVoiceAt: this.lastVoiceAt, now });
+    if (watch.end) {
+      this.diag.event('session.auto-end', { why: watch.end, quietMin: Math.round((now - this.lastVoiceAt) / 60_000) });
+      void this.end(watch.end);
       return;
     }
-    const action = quietAction(now - this.lastSpeechAt);
-    if (action === 'end') void this.end('silence');
-    else if (action === 'ask' && !this.snapshot.quiet) this.set({ quiet: true });
+    const callEnded = watch.askCallEnded && this.callEndedApp ? CALL_APP_NAMES[this.callEndedApp] : undefined;
+    if (watch.quiet !== (this.snapshot.quiet === true) || callEnded !== this.snapshot.callEnded) this.set({ quiet: watch.quiet, callEnded });
   }
 
   /** The owner says the call is still going. */
   keepListening(): void {
     this.callEndedAt = null;
+    this.callEndedApp = null;
     if (this.snapshot.callEnded) this.set({ callEnded: undefined });
-    this.heardSpeech();
+    this.heardVoice();
   }
 
   private stopQuietWatch(): void {
@@ -220,7 +258,8 @@ export class SessionController {
   /** Transcribe what was just said, then ask for replies. */
   async suggestNow(): Promise<void> {
     if (!this.session) return;
-    await this.engine?.flush();
+    // A stuck speech engine must not freeze the button: ask with what has been transcribed so far.
+    await this.engine?.flush(8000);
     this.session.suggestNow();
   }
 

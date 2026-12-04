@@ -46,6 +46,7 @@ function Copilot() {
               <ListeningStatus
                 engine={live!.engine}
                 compact
+                noFallback={live!.noFallback}
                 quiet={{
                   quiet: live!.quiet === true,
                   callEnded: live!.callEnded,

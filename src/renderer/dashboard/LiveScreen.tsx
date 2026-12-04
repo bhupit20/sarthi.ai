@@ -110,6 +110,7 @@ export function LiveScreen({
         status={
           <ListeningStatus
             engine={live.engine}
+            noFallback={live.noFallback}
             quiet={{ quiet: live.quiet === true, callEnded: live.callEnded, onEnd: () => void controller.end(), onKeep: () => controller.keepListening(), onReconnect: () => controller.reconnectCall() }}
           />
         }

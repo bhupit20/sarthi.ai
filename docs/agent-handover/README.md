@@ -16,6 +16,19 @@ Written 21 Nov 2026 from a full inspection of the repository at commit
 | [08-roadmap.md](08-roadmap.md) | Planned features with requirements and Alan's decisions |
 | [09-instructions-for-next-agent.md](09-instructions-for-next-agent.md) | Priorities, rules, what must not be changed |
 
+## Update, 4 Dec 2026 (Phase 1 reliability)
+
+- The project now lives at `/Users/allen/Projects/sarthi.ai` (moved off the
+  exFAT SSD). Branch `feature/live-reliability`; the earlier reliability work
+  is committed locally (`0d5f89c`, `dbd818a`), not pushed.
+- Phase 1 fixes (tab switches never end a session alone, speech-worker
+  watchdog, voice-based silence rule, no cancelling of answers in flight,
+  explicit Used, single-provider warning, power-save block and renderer crash
+  reload) are in the working tree, **uncommitted** for Allen's review. See
+  `docs/live-reliability.md` §5.
+- `tests/main/projects.test.ts` (`readZip`) needs macOS `/usr/bin/ditto`; it
+  fails on Linux only.
+
 ## Update, 25 Nov 2026 (read this first)
 
 Branch `feature/live-reliability` (on top of `feature/project-intelligence`,

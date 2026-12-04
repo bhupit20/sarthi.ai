@@ -8,6 +8,7 @@ import {
   dialog,
   globalShortcut,
   ipcMain,
+  powerSaveBlocker,
   safeStorage,
   screen,
   session,
@@ -24,6 +25,7 @@ import { toWire } from '../shared/wire';
 import { AiService, TEST_IMAGE, fakeProviders } from './ai';
 import { extractWordText } from './extract';
 import { CallWatcher } from './calls';
+import { CrashReloader, MeetingAwake } from './resilience';
 import { macVoice, silentVoice, Speaker } from './speech';
 import { KeyStore, type Cipher } from './secrets';
 import { ApprovedFolders, githubBranches, githubRepos, githubUser, readFolder, readGitHub, readZip, type ReadSummary } from './projects';
@@ -98,6 +100,19 @@ const BASE: BrowserWindowConstructorOptions = {
   webPreferences: { preload, contextIsolation: true, sandbox: false, nodeIntegration: false, backgroundThrottling: false },
 };
 
+/** A crashed or killed window is loaded again (a live session can then be resumed from Home). */
+function reloadOnCrash(win: BrowserWindow, name: string): void {
+  const reloader = new CrashReloader();
+  win.webContents.on('render-process-gone', (_event, details) => {
+    console.error(`[sarthi] ${name} renderer gone: ${details.reason} (exit ${details.exitCode})`);
+    if (name === 'dashboard') awake.set(false);
+    if (!quitting && !win.isDestroyed() && reloader.shouldReload(details.reason)) setTimeout(() => !win.isDestroyed() && win.webContents.reload(), 1000);
+  });
+}
+
+/** macOS must not suspend SARTHI (App Nap) while a meeting is live. */
+const awake = new MeetingAwake(powerSaveBlocker);
+
 function createDashboard(): BrowserWindow {
   const win = new BrowserWindow({
     ...BASE,
@@ -112,6 +127,7 @@ function createDashboard(): BrowserWindow {
   // Keep SARTHI out of screen recordings and shares where macOS allows it.
   win.setContentProtection(true);
   void win.loadURL(renderer('dashboard.html'));
+  reloadOnCrash(win, 'dashboard');
   win.once('ready-to-show', () => win.show());
   // Closing the dashboard hides it: a live session keeps running.
   win.on('close', (event) => {
@@ -147,6 +163,7 @@ function createCopilot(): BrowserWindow {
   win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
   win.setContentProtection(true);
   void win.loadURL(renderer('copilot.html'));
+  reloadOnCrash(win, 'copilot');
   win.on('close', (event) => {
     if (!quitting) {
       event.preventDefault();
@@ -372,7 +389,10 @@ app.whenReady().then(() => {
   ipcMain.on(CHANNELS.copilotShow, () => showCopilot());
   ipcMain.on(CHANNELS.copilotHide, () => copilot?.hide());
   ipcMain.on(CHANNELS.copilotToggle, () => (copilot?.isVisible() ? copilot.hide() : showCopilot()));
-  ipcMain.on(CHANNELS.copilotPublish, (_e, state) => copilot?.webContents.send(CHANNELS.copilotState, state));
+  ipcMain.on(CHANNELS.copilotPublish, (_e, state) => {
+    awake.update(state);
+    copilot?.webContents.send(CHANNELS.copilotState, state);
+  });
   ipcMain.on(CHANNELS.copilotAct, (_e, action: CopilotAction) => {
     if (action.type === 'openDashboard') {
       dashboard?.show();

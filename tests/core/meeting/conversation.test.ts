@@ -178,17 +178,20 @@ describe('conversation management', () => {
       expect(state().history.map((c) => c.status)).toEqual(['used', 'dismissed']);
     });
 
-    it('lets a newer question take the place of an answer the owner has already spoken', async () => {
+    it('never decides an answer was used just because the owner spoke; only Used does', async () => {
       await clientSays('Can we reuse the visit module for the holiday porter?');
       await tick(700);
       await answer(live()[0], 'Yes, we can reuse it.');
       session.addSpeech('me', 'I think that works well, and I will explain how in a moment.');
-      await tick(MIN_READ_MS);
+      await tick(MIN_READ_MS * 5);
       await clientSays('Great. What about the invoice reports?');
       await tick(700);
-      expect(state().pending).toHaveLength(0);
+      expect(state().suggestions.short).toBe('Yes, we can reuse it.');
+      expect(state().pending).toHaveLength(1);
+      expect(state().history).toHaveLength(0);
+      session.markUsed();
       expect(state().history[0]).toMatchObject({ status: 'used', suggestions: { short: 'Yes, we can reuse it.' } });
-      expect(live()).toHaveLength(2);
+      expect(state().lastClientText).toBe('Great. What about the invoice reports?');
     });
 
     it('keeps an answer for a minimum time to read, even when the owner has already spoken', async () => {
@@ -220,13 +223,72 @@ describe('conversation management', () => {
       await tick(700);
       const first = live()[0]!;
       expect(state().suggesting).toBe(true);
-      // The question grows before anything was shown: the first request is replaced by one for the longer question.
+      // A new question before the first words arrive: the first answer keeps being written (a slow
+      // provider may be seconds away from its first token) and the new question waits its turn.
       await clientSays('And also the reporting part, how long would that take?');
-      await tick(700);
-      expect(first.req.signal!.aborted).toBe(true);
+      await tick(8000);
+      expect(first.req.signal!.aborted).toBe(false);
+      expect(state().pending).toHaveLength(1);
+      expect(state().pending[0]!.question).toContain('reporting part');
       expect(live()).toHaveLength(2);
-      expect(live()[1]!.req.user).toContain('holiday porter');
-      expect(live()[1]!.req.user).toContain('reporting part');
+      await answer(first, 'Yes, we can reuse it.');
+      expect(state().suggestions.short).toBe('Yes, we can reuse it.');
+      expect(live()).toHaveLength(2);
+    });
+
+    it('writes waiting answers one at a time, oldest first', async () => {
+      await clientSays('Can we reuse the visit module for the holiday porter?');
+      await tick(700);
+      await answer(live()[0], 'Yes.');
+      await clientSays('How much would the mobile app cost?');
+      await tick(700);
+      expect(live()).toHaveLength(2);
+      await clientSays('Where will the servers be hosted?');
+      await tick(700);
+      // The first waiting answer is being written, so the next question waits without a request of its own.
+      expect(state().pending).toHaveLength(2);
+      expect(live()).toHaveLength(2);
+      expect(live()[1]!.req.signal!.aborted).toBe(false);
+      await answer(live()[1], 'Around five thousand.');
+      expect(live()).toHaveLength(3);
+      await clientSays('Who approves the visit reports?');
+      await tick(700);
+      expect(state().pending).toHaveLength(3);
+      expect(live()).toHaveLength(3);
+      await answer(live()[2], 'In the EU.');
+      expect(live()).toHaveLength(4);
+      expect(state().pending.map((c) => c.suggestions.short)).toEqual(['Around five thousand.', 'In the EU.', undefined]);
+    });
+
+    it('folds a follow-up into a waiting question that has not started yet', async () => {
+      await clientSays('Can we reuse the visit module for the holiday porter?');
+      await tick(700);
+      await answer(live()[0], 'Yes.');
+      await clientSays('How much would the mobile app cost?');
+      await tick(700);
+      await clientSays('Where will the servers be hosted?');
+      await tick(700);
+      await clientSays('Who approves the visit reports?');
+      await tick(700);
+      expect(state().pending).toHaveLength(2);
+      expect(state().pending[1]!.question).toContain('servers');
+      expect(state().pending[1]!.question).toContain('visit reports');
+      expect(live()).toHaveLength(2);
+    });
+
+    it('writes an unanswered waiting question at once when the owner shows it', async () => {
+      await clientSays('Can we reuse the visit module for the holiday porter?');
+      await tick(700);
+      await answer(live()[0], 'Yes.');
+      await clientSays('How much would the mobile app cost?');
+      await tick(700);
+      await clientSays('Where will the servers be hosted?');
+      await tick(700);
+      expect(live()).toHaveLength(2);
+      session.showSuggestion(state().pending[1]!.id);
+      await pump();
+      expect(state()).toMatchObject({ lastClientText: 'Where will the servers be hosted?', suggesting: true });
+      expect(live()).toHaveLength(3);
     });
   });
 
@@ -252,7 +314,8 @@ describe('conversation management', () => {
       }
       expect(state().pending).toHaveLength(MAX_PENDING);
       expect(state().pending.map((c) => c.suggestions.short)).toEqual(['Answer 3', 'Answer 4', 'Answer 5', 'Answer 6']);
-      expect(state().history[0]).toMatchObject({ status: 'dismissed', suggestions: { short: 'Answer 2' } });
+      // Never lost silently: the oldest waiting answer is kept in the history as missed.
+      expect(state().history[0]).toMatchObject({ status: 'missed', suggestions: { short: 'Answer 2' } });
       expect(state().suggestions.short).toBe('Yes.');
     });
 

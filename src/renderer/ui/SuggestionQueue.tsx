@@ -15,6 +15,7 @@ export interface QueueActions {
 const STATUS_LABEL: Partial<Record<CardStatus, string>> = {
   used: 'Used',
   dismissed: 'Dismissed',
+  missed: 'Missed',
   ready: 'Earlier',
 };
 

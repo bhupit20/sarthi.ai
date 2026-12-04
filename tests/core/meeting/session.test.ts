@@ -152,16 +152,18 @@ describe('MeetingSession', () => {
     expect(session.getState().replyMs).toBe(2200);
   });
 
-  it('cancels the older request when the client speaks again, and ignores its late text', async () => {
+  it('keeps writing the first answer when the client speaks again, and queues the new question', async () => {
     await say('b1', 'Sarah', 'When can you deliver the first version?');
     const firstSignal = calls[0]!.req.signal!;
     await say('b2', 'Sarah', 'Actually what is the total price?');
-    expect(firstSignal.aborted).toBe(true);
+    // An answer with no words yet is not thrown away: a slow provider may be seconds from its first token.
+    expect(firstSignal.aborted).toBe(false);
     expect(calls).toHaveLength(2);
-    calls[0]!.cb.onDelta('SHORT: stale answer');
-    expect(session.getState().suggestions).toEqual({});
-    calls[1]!.cb.onDelta('SHORT: fresh answer');
-    expect(session.getState().suggestions).toEqual({ short: 'fresh answer' });
+    expect(session.getState().pending.map((c) => c.question)).toEqual(['Actually what is the total price?']);
+    calls[0]!.cb.onDelta('SHORT: first answer');
+    expect(session.getState().suggestions).toEqual({ short: 'first answer' });
+    calls[1]!.cb.onDelta('SHORT: second answer');
+    expect(session.getState().pending[0]!.suggestions).toEqual({ short: 'second answer' });
     await settle();
     expect(session.getState().error).toBeNull();
   });
@@ -394,11 +396,13 @@ describe('MeetingSession', () => {
     expect(calls[0]!.req.system).toContain('A standard store is $900.');
   });
 
-  it('clears the prepared answer when the next question is about something else', async () => {
+  it('does not give the prepared answer to a next question about something else', async () => {
     await say('b1', 'Sarah', 'What is the total price?');
     expect(session.getState().prepared?.id).toBe('p');
     await say('b2', 'Sarah', 'And when can you start?');
-    expect(session.getState().prepared).toBeNull();
+    // The first question keeps its prepared answer; the waiting one has none.
+    expect(session.getState().prepared?.id).toBe('p');
+    expect(session.getState().pending[0]!.prepared).toBeNull();
   });
 
   it('records the owner\'s own speech without asking for replies', async () => {
@@ -447,20 +451,23 @@ describe('MeetingSession', () => {
     expect((await db.unfinishedMeetings())[0]!.transcript).toHaveLength(2);
   });
 
-  it('answers the client\'s whole turn when one thought arrives as several lines', async () => {
+  it('answers a second thought as its own waiting question once the first is being written', async () => {
     await say('b1', 'Sarah', 'We need the store redesigned.');
     await say('b2', 'Sarah', 'Can you also do the mobile version?');
     expect(calls).toHaveLength(2);
-    expect(calls[0]!.req.signal!.aborted).toBe(true);
-    expect(session.getState().lastClientText).toBe('We need the store redesigned. Can you also do the mobile version?');
-    expect(calls[1]!.req.user.trimEnd().endsWith('We need the store redesigned. Can you also do the mobile version?')).toBe(true);
+    expect(calls[0]!.req.signal!.aborted).toBe(false);
+    expect(session.getState().lastClientText).toBe('We need the store redesigned.');
+    expect(session.getState().pending.map((c) => c.question)).toEqual(['Can you also do the mobile version?']);
+    // The earlier line is still context for the waiting answer.
+    expect(calls[1]!.req.user).toContain('We need the store redesigned.');
   });
 
   it('starts a fresh turn after I answer', async () => {
     await say('b1', 'Sarah', 'What is the total price?');
     await say('m1', 'You', 'It is nine hundred dollars for the full store.');
     await say('b2', 'Sarah', 'And when can you start?');
-    expect(session.getState().lastClientText).toBe('And when can you start?');
+    // The first answer is still being written, so the follow-up waits as its own question.
+    expect(session.getState().pending[0]!.question).toBe('And when can you start?');
     // The earlier question is kept as context for the follow-up.
     expect(calls[1]!.req.user).toContain('What is the total price?');
   });
@@ -547,9 +554,13 @@ describe('MeetingSession', () => {
     // The answer has been on screen long enough to read; a newer question may now take its place.
     vi.advanceTimersByTime(12_000);
     await say('b2', 'Sarah', 'Great. What about hosting?');
-    expect(calls[1]!.req.signal!.aborted).toBe(true);
-    calls[1]!.cb.onDelta('SHORT: stale');
-    expect(session.getState()).toMatchObject({ lastClientText: 'Great. What about hosting?', suggestions: {}, refining: null });
+    // The answer on screen (and its rewrite) stays until I mark it used; the new question waits.
+    expect(calls[1]!.req.signal!.aborted).toBe(false);
+    expect(session.getState()).toMatchObject({ lastClientText: 'When can you deliver the first version?', refining: 'detailed' });
+    expect(session.getState().pending.map((c) => c.question)).toEqual(['Great. What about hosting?']);
+    session.markUsed();
+    await settle();
+    expect(session.getState().lastClientText).toBe('Great. What about hosting?');
   });
 
   it('writes replies in my default style and follows my own rules', async () => {

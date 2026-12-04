@@ -18,6 +18,7 @@ import type { SessionController } from '../lib/controller';
 import { discardAnswerDrafts } from '../ui/AnswersView';
 import { Icon } from '../ui/icons';
 import { Banner, PageHead, useConfirm } from '../ui/ui';
+import { fallbackWarning } from '../../core/ai/coverage';
 import type { Services } from './services';
 
 const SECTIONS = [
@@ -218,6 +219,7 @@ export function SettingsView({ services, controller }: { services: Services; con
           Add at least one API key. Keys are encrypted with your Mac’s Keychain and are never shown again or exported. NVIDIA and
           Gemini offer free keys for testing.
         </p>
+        {fallbackWarning(hasKey) && <Banner kind="warning">{fallbackWarning(hasKey)}</Banner>}
         {PROVIDER_IDS.map((id) => (
           <div className="field" key={id}>
             <label className="field-label" htmlFor={`key-${id}`}>

@@ -142,3 +142,33 @@ See `docs/implementation-status.md` for the numbers of the last run.
 - Reading aloud is not started for an answer that is brought up from the
   queue (only for new ones).
 - Transcripts saved before 25 Nov keep their wrong line times.
+
+## 5. Phase 1 follow-up (4 Dec 2026, uncommitted until reviewed)
+
+Fixes for the remaining causes of sessions ending or freezing in long meetings,
+found in the takeover audit.
+
+| Item | What changed | Files |
+|---|---|---|
+| 1. Tab switches | Losing the call window title (switching away from the Meet tab) no longer ends the session by itself; it only asks, and auto-end needs real silence too | `src/core/audio/watch.ts`, `src/renderer/lib/controller.ts` |
+| 2. Speech worker watchdog | A worker that crashes (`onerror`), sends something unreadable (`onmessageerror`) or misses its deadline (max(20 s, 4× the audio length); +60 s while a restarted worker reloads the cached model) is terminated; every job waiting on it fails at once; a new worker starts after a back-off (0.5 s, 2 s, 5 s, 10 s, 30 s; reset after a success). Late replies from an old worker are ignored. The listening queue is capped at 60 (my own oldest lines are dropped first). `flush()` has a deadline (15 s on End, 8 s on Suggest Now) so neither can hang. The speech chip says "restarting". Worker factory is injectable for tests. | `src/renderer/audio/transcriber.ts`, `engine.ts`, `controller.ts`, `ListeningStatus.tsx` |
+| 3. Silence auto-end | Counts voice activity (sound), not transcribed lines, so a stalled transcriber cannot look like silence | `watch.ts`, `controller.ts` |
+| 4. In-flight answers | An answer still waiting for its first word is not cancelled by a new question; new questions queue one at a time; overflow is kept as "Missed" history | `src/core/meeting/session.ts`, `cards.ts`, `SuggestionQueue.tsx` |
+| 5. Used | Marked used only by the explicit Used button, not by hearing me speak | `session.ts`, `SuggestionQueue.tsx` |
+| 6. No backup AI | Settings → AI providers and the live status warn when only one provider has a key; the copilot shows a small "AI: no backup" chip | `src/core/ai/coverage.ts`, `SettingsView.tsx`, `ListeningStatus.tsx`, `controller.ts` |
+| 7. OS level | `powerSaveBlocker('prevent-app-suspension')` while a session is live or saving; a crashed dashboard/copilot renderer is reloaded (max 3 in 5 min) | `src/main/resilience.ts`, `src/main/index.ts` |
+
+New diagnostics events: `stt.crash`, `stt.timeout`, `stt.restart`,
+`stt.dropped`, `stt.flush-timeout`, `ai.no-fallback`.
+
+Tests: `tests/renderer/transcriber.test.ts` (fake worker + fake timers:
+crash, unreadable message, timeouts, back-off, stale replies, a **simulated**
+2-hour session with a crash every 10 minutes, queue cap, flush deadline),
+`tests/renderer/listening-status.test.tsx`, `tests/core/ai/coverage.test.ts`,
+`tests/main/resilience.test.ts`, plus the long-meeting simulations in
+`tests/core/audio/watch.test.ts` (1, 2 and 4 hours with repeated tab switches).
+
+Still not done (deferred): after a renderer crash the meeting is not resumed
+automatically (the window reloads; resume it from Home, the transcript is in
+IndexedDB); no real 4-hour meeting has been run with these changes; the
+watchdog has only been exercised with a fake worker.

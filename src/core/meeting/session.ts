@@ -13,9 +13,8 @@ import { projectOutline } from '../project/indexer';
 import { CodeIndex, evidenceSources, formatEvidence } from '../project/search';
 import { parseReview } from '../memory/review';
 import { LIMITS } from '../shared/defaults';
-import { DUPLICATE_WINDOW_MS, MAX_HISTORY, MAX_PENDING, MIN_READ_MS, PENDING_MAX_AGE_MS, hasReplies, isRepeat, isSameTurn, trim, type CardStatus, type SuggestionCard } from './cards';
+import { DUPLICATE_WINDOW_MS, MAX_HISTORY, MAX_PENDING, PENDING_MAX_AGE_MS, hasReplies, isRepeat, isSameTurn, trim, type CardStatus, type SuggestionCard } from './cards';
 import { analyseIntent, intentGuidance, intentLabels } from './intent';
-import { needsReply as isSubstantial } from './relevance';
 import { MAX_HOLD_MS, replyWaitMs, turnShape, type ReplyTiming } from './turnGate';
 import { matchPrepared, type PreparedAnswer } from './prepared';
 import {
@@ -401,11 +400,12 @@ export class MeetingSession {
     else this.set({ skipped: line.text });
   }
 
-  /** The owner spoke: a real answer (not "okay") means the answer on screen has been used. */
-  private onOwnLine(line: TranscriptLine): void {
-    if (line.text.trim().split(/\s+/).length < 4 || !isSubstantial(line.text)) return;
-    if (hasReplies(this.state.suggestions)) this.ownerSpoke = true;
-  }
+  /**
+   * The owner spoke. Speaking never decides that the answer on screen was
+   * used ("let me think about that" is not an answer): only Used, Dismiss
+   * or Show moves it. Kept as the place for owner-turn signals later.
+   */
+  private onOwnLine(_line: TranscriptLine): void {}
 
   /**
    * The client said something that needs a reply. Wait until the thought
@@ -508,10 +508,11 @@ export class MeetingSession {
     const again = !refine && opts.again === true && this.target !== null;
     const automatic = opts.auto === true && !refine;
     const showing = hasReplies(this.state.suggestions);
-    // An answer the owner can still read is never replaced: the new question waits and is answered in the background.
-    // Even after the owner has spoken, an answer stays for a minimum time to be read.
-    const reading = this.repliesSince > 0 && this.deps.now() - this.repliesSince < MIN_READ_MS;
-    if (automatic && showing && (!this.ownerSpoke || reading)) {
+    // An answer on screen is never replaced automatically, and neither is one still being written for the
+    // screen (its first words may be seconds away on a slow provider): the new question waits in the queue.
+    const writing = this.currentId !== null && this.state.suggesting && !this.state.refining;
+    if (automatic && (showing || writing)) {
+      if (writing && !showing) this.deps.diag?.event('suggest.kept-writing');
       this.queueQuestion(opts.prepared ?? null);
       return;
     }
@@ -527,9 +528,8 @@ export class MeetingSession {
       if (target.focus === this.lastAsked && !this.state.error) return;
     }
 
-    // The owner has spoken since the answer appeared, so it has been used: a newer question may take its place.
-    if (automatic && showing) this.archiveCurrent('used');
-    else if (!refine && !again && showing && !isSameTurn(this.state.lastClientText, target.focus)) this.archiveCurrent('ready');
+    // Suggest now for a new question: the answer on screen goes to the history, not lost.
+    if (!refine && !again && showing && !isSameTurn(this.state.lastClientText, target.focus)) this.archiveCurrent('ready');
 
     if (!refine && !again) this.lastAsked = opts.auto ? target.focus : '';
     const keep = refine || again ? this.currentId : null;
@@ -639,8 +639,31 @@ export class MeetingSession {
         this.patchCard(id, { suggesting: false, error: errorMessage(error) || null });
       } finally {
         if (this.runs.get(id) === abort) this.runs.delete(id);
+        // The next waiting answer starts only now: waiting answers are written one at a time.
+        this.pumpPending();
       }
     })();
+  }
+
+  /**
+   * Waiting answers are written one at a time, oldest first, so a burst of
+   * questions never turns into a burst of requests (and rate limits).
+   */
+  private pumpPending(): void {
+    if (this.state.phase !== 'live') return;
+    if (this.state.pending.some((c) => this.runs.has(c.id))) return;
+    const next = this.state.pending.find((c) => !this.runs.has(c.id) && !hasReplies(c.suggestions) && !c.error);
+    const target = next ? this.targets.get(next.id) : undefined;
+    if (next && target) this.generate(next.id, target, { auto: true, current: {} });
+  }
+
+  /** An answer brought to the screen that has not been written yet is written now. */
+  private ensureRunning(card: SuggestionCard): void {
+    if (this.runs.has(card.id) || hasReplies(card.suggestions) || card.error) return;
+    const target = this.targets.get(card.id);
+    if (!target) return;
+    this.patchCard(card.id, { suggesting: true });
+    this.generate(card.id, target, { auto: true, current: {} });
   }
 
   /** A calm note while the AI recovers, so a hiccup is not mistaken for a lost meeting. */
@@ -696,14 +719,16 @@ export class MeetingSession {
   /**
    * A new question while an answer is on screen: answer it in the background
    * and keep it waiting. It covers only what the client said after the
-   * answer before it. A waiting answer that is still being written is
-   * written again for the longer question instead of starting another.
+   * answer before it. A waiting question whose answer has not started yet
+   * grows into the longer question instead of starting another; one already
+   * being written is never thrown away (a slow provider may be seconds from
+   * its first words) and the new words get their own waiting card.
    */
   private queueQuestion(prepared: PreparedAnswer | null): void {
     const now = this.deps.now();
     const fresh = this.state.pending.filter((c) => now - c.createdAt < PENDING_MAX_AGE_MS);
     const last = fresh.at(-1);
-    const supersede = last !== undefined && !hasReplies(last.suggestions);
+    const supersede = last !== undefined && !hasReplies(last.suggestions) && !this.runs.has(last.id) && !last.error;
     const before = supersede ? fresh.at(-2) : last;
     const since = (before ? this.coverage.get(before.id) : undefined) ?? this.coverage.get(this.currentId ?? '') ?? 0;
     const target = this.currentTarget(since);
@@ -717,7 +742,6 @@ export class MeetingSession {
     let pending: SuggestionCard[];
     if (supersede && last) {
       id = last.id;
-      this.stopRun(id);
       pending = fresh.map((c) => (c.id === id ? { ...c, question: target.focus, suggestions: {}, suggesting: true, error: null, status: 'pending' as CardStatus } : c));
     } else {
       id = newId();
@@ -725,7 +749,11 @@ export class MeetingSession {
       if (list.length >= MAX_PENDING) {
         const [dropped, ...rest] = list;
         list = rest;
-        if (dropped) this.retire({ ...dropped, suggesting: false, status: 'dismissed' });
+        // Never lost silently: it stays in the history as missed, and can still be shown and answered.
+        if (dropped) {
+          this.retire({ ...dropped, suggesting: this.runs.has(dropped.id), status: 'missed' });
+          this.deps.diag?.event('card.missed', { why: 'queue-full' });
+        }
       }
       pending = [
         ...list,
@@ -751,7 +779,7 @@ export class MeetingSession {
     this.coverage.set(id, this.state.transcript.length);
     this.set({ pending });
     this.deps.diag?.event('card.pending', { waiting: pending.length });
-    this.generate(id, target, { auto: true, current: {} });
+    this.pumpPending();
   }
 
   /** Put a card in the history (newest first) and forget what it needed. */
@@ -878,19 +906,25 @@ export class MeetingSession {
       skipped: null,
       currentId: card.id,
     });
+    this.ensureRunning(card);
   }
 
   /** The next question that is still worth answering comes to the screen. */
   private promoteNext(): void {
     const now = this.deps.now();
     const waiting = this.state.pending.filter((c) => now - c.createdAt < PENDING_MAX_AGE_MS);
-    for (const old of this.state.pending) if (!waiting.includes(old)) this.retire({ ...old, status: 'dismissed' });
+    for (const old of this.state.pending) {
+      if (waiting.includes(old)) continue;
+      this.retire({ ...old, suggesting: this.runs.has(old.id), status: 'missed' });
+      this.deps.diag?.event('card.missed', { why: 'too-old' });
+    }
     const [next, ...rest] = waiting;
     this.set({ pending: rest });
     if (next) {
       this.showCard(next);
       this.deps.diag?.event('card.shown', { waiting: rest.length });
     }
+    this.pumpPending();
   }
 
   /** The owner used this answer: it goes to the history and the next waiting question comes up. */
@@ -924,7 +958,10 @@ export class MeetingSession {
     if (!pinned) return;
     this.set({ pinned: null });
     if (hasReplies(this.state.suggestions) || this.state.suggesting) this.retire({ ...pinned, status: 'ready' });
-    else this.showCard({ ...pinned, status: 'displayed' });
+    else {
+      this.setAsideUnread();
+      this.showCard({ ...pinned, status: 'displayed' });
+    }
   }
 
   /** Bring a waiting or earlier answer to the screen; the one on screen goes to the history, not lost. */
@@ -938,9 +975,35 @@ export class MeetingSession {
       history: fromPending ? this.state.history : this.state.history.filter((c) => c.id !== id),
     });
     if (hasReplies(this.state.suggestions)) this.archiveCurrent('ready');
-    else if (this.currentId) this.stopRun(this.currentId);
+    else this.setAsideUnread();
     this.showCard(card);
     this.deps.diag?.event('card.browsed');
+  }
+
+  /**
+   * The screen is needed for another card while its answer has nothing to read yet. One still
+   * being written goes back to the front of the queue and keeps being written (never dropped
+   * silently); one with nothing to come (an error, or no question) is let go.
+   */
+  private setAsideUnread(): void {
+    const id = this.currentId;
+    if (!id) return;
+    const unfinished = this.currentCard('pending');
+    if (unfinished && unfinished.question.trim() && !unfinished.error && (unfinished.suggesting || this.runs.has(id))) {
+      let pending = [unfinished, ...this.state.pending];
+      if (pending.length > MAX_PENDING) {
+        const overflow = pending.at(-1)!;
+        pending = pending.slice(0, MAX_PENDING);
+        this.retire({ ...overflow, suggesting: this.runs.has(overflow.id), status: 'missed' });
+        this.deps.diag?.event('card.missed', { why: 'queue-full' });
+      }
+      this.set({ pending });
+    } else {
+      this.stopRun(id);
+      this.targets.delete(id);
+      this.coverage.delete(id);
+    }
+    this.currentId = null;
   }
 
   async quickType(rough: string): Promise<void> {

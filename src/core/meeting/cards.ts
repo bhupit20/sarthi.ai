@@ -7,7 +7,7 @@ import { terms } from '../knowledge/search';
  * by a newer question's answer unless the owner has moved on; newer
  * questions wait in a queue and earlier answers stay in a short history.
  */
-export type CardStatus = 'processing' | 'ready' | 'displayed' | 'pinned' | 'pending' | 'used' | 'dismissed';
+export type CardStatus = 'processing' | 'ready' | 'displayed' | 'pinned' | 'pending' | 'used' | 'dismissed' | 'missed';
 
 export interface SuggestionCard {
   id: string;
@@ -28,7 +28,7 @@ export interface SuggestionCard {
   createdAt: number;
 }
 
-/** Questions waiting behind the answer on screen. */
+/** Questions waiting behind the answer on screen. More push the oldest to the history as 'missed' (never lost silently). */
 export const MAX_PENDING = 4;
 /** Earlier answers kept for looking back. */
 export const MAX_HISTORY = 20;

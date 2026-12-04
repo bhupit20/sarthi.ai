@@ -260,9 +260,12 @@ try {
   }
   await shot('live-1280');
 
+  // The test recording plays once, then the call stays connected but silent (a replay would keep the call "talking").
+  console.log(`     client lines from the recording so far: ${await dash.locator('.client-said').filter({ hasText: /what your country can do for you/i }).count()}`);
   // The Zoom call ends: the copilot asks, and the session is ended from there.
   writeFileSync(callTitles, 'Inbox - Gmail\n');
-  await copilot.getByText('Your Zoom call has ended.', { exact: false }).waitFor({ timeout: 10000 });
+  // Asked only once the call audio and microphone are quiet too (a hidden tab alone is not the end of a call).
+  await copilot.getByText('Your Zoom call has ended.', { exact: false }).waitFor({ timeout: 60000 });
   check(true, 'the end of the Zoom call is noticed during the session');
   await copilot.locator('.quiet-prompt').getByRole('button', { name: 'End meeting' }).click();
   await dash.getByRole('heading', { name: 'Session saved' }).waitFor({ timeout: 30000 });
