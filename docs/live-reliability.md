@@ -238,3 +238,44 @@ Replay (`npm run replay`, **SIMULATED** meetings and the synthetic furniture sam
 The simulated noise lines come from a small fixed list the rules were checked against, so real meetings will do worse than 0%; anonymised real transcripts in `tests/fixtures/meetings/` are the next measure. Not built yet: a real call-audio silence signal for the turn wait (it still uses transcript timing), and merging a follow-up into the same card as a section (it gets its own card with the thread in its prompt).
 
 Tests: `tests/core/meeting/turnClass.test.ts` (labelled turns, group mode, `parseSkip`), `tests/core/meeting/sessionTurns.test.ts` (Skipped/Answer, SKIP decline, owner starts speaking, thread context, group mode), `tests/renderer/turns.test.tsx` (Skipped line, Next/Previous), replay threshold: noise answered ≤ 10%.
+
+## 8. Phase 2, checkpoint 3 (4 Dec 2026, uncommitted until reviewed)
+
+### End-of-meeting notes in parts (map, then reduce)
+
+- **`src/core/meeting/notes.ts`** (pure) and `summarise()` in `session.ts`. A meeting up to `SUMMARY_DIRECT_CHARS` (40,000 chars, roughly the first 1.5–2 hours of a busy call) is summed up in one request, word for word, as before.
+- A longer one is split into parts (`planParts`): the running notes written during the call (checkpoint 1 segments) are reused; any stretch without finished notes (failed segments, the last minutes) is written now in parts of at most `MAP_CHUNK_CHARS` (12,000), two at a time, each tried twice. A part that still fails goes to the final request as a cut of its own words (`fallbackExcerpt`), never silently dropped.
+- The final request (`buildReduceUser`) gets every part's notes in order with their minutes, plus the last `SUMMARY_TAIL_CHARS` (6,000) of the conversation word for word, under the same seven headings and review/phrases instructions. Notes written at the end are saved with the meeting, so "write the notes again" does not repeat them.
+
+Replay (**SIMULATED**, fake AI; "facts" = the budget and launch date said in the first minutes):
+
+| Meeting | Whole conversation | Final notes request before → after | Extra part requests at the end | Early facts in the final request |
+|---|---|---|---|---|
+| 1 h | 20.7k chars | one request, unchanged (23.3k incl. instructions) | 0 | 2/2 |
+| 2 h | 41.6k | ~44k → 9.2k | 1 | 2/2 |
+| 4 h | 86.4k | ~89k → 9.6k | 1 | 2/2 |
+
+"Before" is the whole conversation plus the ~2.6k instructions in one request. Whether a real provider writes better notes from parts than from 86k chars of captions is not measured (needs real meetings).
+
+### Hinglish clients (experimental; English stays the default)
+
+Most clients speak English, so English (`whisper-base.en`) stays the default. The first version of this option ("Hindi or Hinglish") was replaced after the Lekha test: told only "Hindi", Whisper wrote English words in Devanagari and garbled them ("Payment gateway" → "अप्यम्म्न्त गेट्वे").
+
+- Per client: Clients → "This client speaks" → English or **Hinglish (experimental)** (`Client.speech = 'hinglish'`). The rule: English words in Roman letters, Hindi words in Devanagari, nothing translated.
+- Such a call uses `onnx-community/whisper-small` (the spoken-instruction model, already on the Mac). Per utterance (`asr.worker.ts` `writeHinglish`): Whisper's language guess (Urdu counted as Hindi); English is written as plain English; Hindi is written after a short mixed-script prompt given as Whisper's "previous text" (`HINGLISH_PROMPT`, `hinglishStart`), which makes it keep English words in Roman letters. The language guess reuses the audio features, so it costs one decoder step, not a second encoder pass.
+- Loop cap (`maxSpokenTokens`): 8 tokens a second for English, 30 for Hindi. The 8-a-second cap from the first version cut real Hindi sentences short (a Devanagari word takes about four times as many tokens); 224 is Whisper's own maximum.
+- Rejected: decoding every utterance twice (English and Hindi) and merging. There is no reliable way to line words up across the two scripts, and it doubles the time.
+
+`scripts/hindi-clips.mjs` (**SIMULATED**: 6 Hinglish + 3 English sentences spoken by macOS `say -v Lekha`, Node on the CPU, 8-bit) on the Mac, 4 Dec 2026:
+
+| | First version (guess, no prompt, 8/s cap) | Now (guess + prompt, 30/s for Hindi) |
+|---|---|---|
+| English words in Roman letters, Hinglish clips | 3/17 | 7/17 |
+| Hindi key words, Hinglish clips | 3/11 | 6/11 |
+| Mean character error rate, all 9 clips | 44% | 26% |
+| Cut off by the cap / looping | 5 | 0 |
+| English clips correct (regression) | 3/3 | 3/3 |
+| Time per sentence (2–3.5 s of audio) | ~1.5 s | ~1.5 s |
+
+The English call model on the same English clips: ~0.34 s per sentence, so a Hinglish call is roughly 4–5× slower to transcribe (CPU numbers; the app runs the encoder on the GPU). Still wrong: brand and product words said with a Hindi accent ("Shopify", "Razorpay", "Payment gateway") stay in Devanagari; a sentence that starts in English ("Invoice next week भेज दीजिए") is heard as English and its Hindi words come out as Roman gibberish ("HDJ"). Real calls will differ from a synthetic voice.
+- The turn rules (checkpoint 2) are English word lists, so Hindi turns are mostly "unsure" and the AI decides (`SKIP:`); replies stay in English.

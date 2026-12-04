@@ -2,6 +2,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { generateMeeting, type MeetingScript } from '../../support/meetingScript';
+import { SUMMARY_DIRECT_CHARS } from '../../../src/core/meeting/notes';
 import { formatMetrics, replayMeeting, type ReplayMetrics } from '../../support/replay';
 
 /**
@@ -55,6 +56,10 @@ describe('meeting replay', () => {
     expect(m.recalled).toBe(m.recallQuestions);
     // The prompt stays the same size however long the meeting runs (recent conversation + bounded notes + instructions).
     expect(m.maxLivePromptChars).toBeLessThan(10_000);
+    // End-of-meeting notes: the final request stays small however long the meeting, and still carries the early facts.
+    // (A meeting under SUMMARY_DIRECT_CHARS still goes word for word in one request.)
+    expect(m.finalNotesPromptChars ?? 0).toBeLessThan((m.fullConversationChars ?? 0) > SUMMARY_DIRECT_CHARS ? 15_000 : SUMMARY_DIRECT_CHARS + 15_000);
+    expect(m.finalNotesFacts).toBe(2);
   }, 180_000);
 
   it('keeps the prompt size flat from 1 to 4 hours', () => {

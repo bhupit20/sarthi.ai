@@ -328,6 +328,28 @@ export function ClientsView({ deps, confirm: confirmProp, onStartMeeting }: Clie
             />
           </div>
           <div className="field">
+            <label className="field-label" htmlFor="client-speech">
+              This client speaks
+            </label>
+            <select
+              id="client-speech"
+              value={open.speech ?? 'english'}
+              onChange={(e) => {
+                const next: Client = { ...open, speech: e.target.value === 'hinglish' ? 'hinglish' : 'english' };
+                setOpen(next);
+                if (next.name.trim()) void db.saveClient(next).then(reload);
+              }}
+            >
+              <option value="english">English</option>
+              <option value="hinglish">Hinglish (experimental)</option>
+            </select>
+            <span className="field-help">
+              Most clients: English. Hinglish (experimental) is for clients who mix Hindi and English: English words are written in Roman
+              letters and Hindi in Devanagari, nothing translated (“Payment gateway के लिए Razorpay use करेंगे”). It uses the larger speech model
+              (about 510 MB, downloaded once; the same one used for spoken instructions) and takes about 1.5 s per sentence instead of 0.3 s.
+            </span>
+          </div>
+          <div className="field">
             <label className="field-label" htmlFor="client-imported">
               Past meeting notes (paste Gemini notes here)
             </label>

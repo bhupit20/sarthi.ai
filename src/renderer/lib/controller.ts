@@ -162,8 +162,12 @@ export class SessionController {
     const { keys: _keys, ...publicSettings } = settings;
     const warm = () => sarthi().ai.warm('live', publicSettings);
     warm();
+    // A Hinglish client is heard by the multilingual model: English in Roman letters, Hindi in Devanagari (set per client).
+    const hinglish = client?.speech === 'hinglish';
+    if (hinglish) this.diag.event('stt.hinglish');
     const engine = new ListeningEngine({
-      transcriber: this.transcriber,
+      transcriber: hinglish ? this.voiceTranscriber : this.transcriber,
+      transcribeOptions: hinglish ? { hinglish: true } : undefined,
       pauseMs: Math.min(settings.pauseMs, 1200),
       listenToMic: settings.listenToMic,
       diag: this.diag,

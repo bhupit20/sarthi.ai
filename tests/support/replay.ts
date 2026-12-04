@@ -7,7 +7,7 @@ import { MeetingSession, type SessionDeps, type SessionState } from '../../src/c
 import { DEFAULT_SETTINGS } from '../../src/core/shared/defaults';
 import type { Client, Job, Meeting, Settings } from '../../src/core/shared/types';
 import { newId, openDb } from '../../src/core/storage/db';
-import { NEEDS_ANSWER, type MeetingScript, type TurnLabel } from './meetingScript';
+import { FACTS, NEEDS_ANSWER, type MeetingScript, type TurnLabel } from './meetingScript';
 
 /**
  * Replays a meeting script through the real MeetingSession with fake time
@@ -35,6 +35,12 @@ export interface ReplayMetrics {
   /** Background talk and small talk that still got an answer card. */
   answeredNoise: number;
   noise: number;
+  /** End-of-meeting notes: size of the final request, map requests made at the end, facts from the first minutes it contains. */
+  finalNotesPromptChars?: number;
+  finalNotesMapRequests?: number;
+  finalNotesFacts?: number;
+  /** The whole conversation as text (what one request had to carry before checkpoint 3). */
+  fullConversationChars?: number;
   /** Turns that needed an answer and got none, for reading why. */
   unanswered: Array<{ text: string; label: TurnLabel }>;
   /** Background talk or small talk that got an answer card of its own. */
@@ -194,7 +200,19 @@ export async function replayMeeting(script: MeetingScript, o: { ownerUsesAnswers
     savedLines: (await db.listMeetings(client.id))[0]?.transcript.length ?? 0,
     endedByItself,
   };
+  // The end-of-meeting notes: one request for a short meeting, notes of parts + one final request for a long one.
+  const before = calls.length;
   await session.endNow();
+  for (let i = 0; i < 20; i++) {
+    await vi.advanceTimersByTimeAsync(1000);
+    await pump();
+  }
+  const end = calls.slice(before).filter((c) => c.job === 'summary');
+  const final = end.filter((c) => !c.req.user.startsWith('Minutes ')).at(-1);
+  result.finalNotesPromptChars = final ? final.req.system.length + final.req.user.length : 0;
+  result.finalNotesMapRequests = end.filter((c) => c.req.user.startsWith('Minutes ')).length;
+  result.finalNotesFacts = final ? Object.values(FACTS).filter((f) => f.expect.every((e) => final.req.user.includes(e))).length : 0;
+  result.fullConversationChars = meeting.transcript.reduce((n, l) => n + l.text.length + (l.own ? 4 : l.speaker.length + 2) + 1, 0);
   return result;
 }
 
@@ -208,5 +226,6 @@ export function formatMetrics(m: ReplayMetrics): string {
     `missed ${m.missed}, replaced <15 s ${m.replacedUnder15s}`,
     `live requests ${m.liveRequests} (${m.requestsPerClientLine.toFixed(2)}/client line), notes requests ${m.segmentRequests} (${m.segmentsDone} done)`,
     `max live prompt ${m.maxLivePromptChars} chars, recalled ${m.recalled}/${m.recallQuestions}, saved ${m.savedLines}/${m.keptLines} lines`,
+    `end notes: final request ${m.finalNotesPromptChars ?? 0} chars (whole conversation ${m.fullConversationChars ?? 0}), ${m.finalNotesMapRequests ?? 0} extra part notes, facts ${m.finalNotesFacts ?? 0}/${Object.keys(FACTS).length}`,
   ].join(' | ');
 }

@@ -77,6 +77,12 @@ export interface Client {
   importedDocIds?: string[];
   /** Key facts about the client's project, kept by the owner (and from confirmed meeting proposals). */
   profile?: ClientProfile;
+  /**
+   * How this client speaks on calls. 'hinglish' (experimental) transcribes
+   * the call with the multilingual model: English words in Roman letters,
+   * Hindi words in Devanagari, nothing translated. Missing = English.
+   */
+  speech?: 'english' | 'hinglish';
 }
 
 export type ProfileField = 'company' | 'contact' | 'project' | 'goals' | 'stack' | 'budget' | 'timeline';

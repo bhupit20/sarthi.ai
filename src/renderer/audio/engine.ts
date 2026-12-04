@@ -3,6 +3,7 @@ import { micOnlyWarning } from '../../core/audio/watch';
 import { VoiceDetector, type Utterance } from '../../core/audio/vad';
 import type { DiagSink } from '../../core/diagnostics/diagnostics';
 import type { Transcriber, TranscriberStatus } from './transcriber';
+import type { TranscribeOptions } from './models';
 
 export type Source = 'client' | 'me';
 type StreamState = 'off' | 'starting' | 'on' | 'error';
@@ -19,6 +20,8 @@ export interface EngineStatus {
 
 export interface EngineOptions {
   transcriber: Transcriber;
+  /** How every utterance is transcribed (a Hinglish client: as spoken). */
+  transcribeOptions?: TranscribeOptions;
   onSpeech(source: Source, text: string, at: number): void;
   onStatus(status: EngineStatus): void;
   pauseMs: number;
@@ -415,7 +418,7 @@ export class ListeningEngine {
         const began = Date.now();
         this.options.diag?.timing('stt.queue', Math.max(0, began - item!.utterance.endedAt));
         try {
-          const text = cleanTranscript(await this.options.transcriber.transcribe(item!.utterance.audio));
+          const text = cleanTranscript(await this.options.transcriber.transcribe(item!.utterance.audio, this.options.transcribeOptions));
           this.options.diag?.timing('stt.transcribe', Date.now() - began);
           if (text && !this.stopped) this.options.onSpeech(item!.source, text, item!.utterance.endedAt);
         } catch {

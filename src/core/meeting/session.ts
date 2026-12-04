@@ -22,6 +22,7 @@ import {
   type Memory, type RefineKind,
 } from './prompts';
 import { latestClientTurn } from './turns';
+import { MAP_CONCURRENCY, buildReduceUser, fallbackExcerpt, fitsOneRequest, planParts, type NotesPart } from './notes';
 import { classifyTurn, ownerNames, type MeetingMode } from './turnClass';
 import {
   SEGMENT_MAX_TOKENS, SEGMENT_TIMEOUT_MS, buildSegmentPrompt, cleanSegmentNotes, dueSegment, meetingMemory, retryDue, retryWait,
@@ -160,18 +161,78 @@ export async function draftFollowUp(
   return saved;
 }
 
+/**
+ * The map step for a long meeting: notes for every part that has none yet,
+ * MAP_CONCURRENCY at a time, each tried twice. A part whose notes still
+ * cannot be written goes to the final request as a cut of its own words, so
+ * nothing is silently lost. New notes are kept with the meeting, so writing
+ * the summary again does not repeat them.
+ */
+async function mapParts(
+  deps: SessionDeps,
+  settings: Settings,
+  meeting: Meeting,
+  clientName: string,
+): Promise<{ parts: Array<NotesPart & { notes: string }>; segments: MeetingSegment[] }> {
+  const plan = planParts(meeting.transcript, meeting.segments);
+  const written: MeetingSegment[] = [];
+  const minuteOf = (at: number) => Math.max(0, Math.round((at - meeting.startedAt) / 60_000));
+  const write = async (part: NotesPart): Promise<string> => {
+    if (part.notes) return part.notes;
+    const lines = meeting.transcript.slice(part.from, part.to);
+    const { system, user } = buildSegmentPrompt(lines, { clientName, minuteFrom: minuteOf(lines[0]!.at), minuteTo: minuteOf(lines.at(-1)!.at) });
+    for (let attempt = 0; attempt < 2; attempt++) {
+      let text = '';
+      try {
+        await deps.run('summary', { system, user, maxTokens: SEGMENT_MAX_TOKENS }, settings, { onDelta: (t) => (text += t), onProvider: () => {} });
+      } catch {
+        continue;
+      }
+      const notes = cleanSegmentNotes(text);
+      if (notes) {
+        written.push({ id: newId(), from: part.from, to: part.to, startedAt: lines[0]!.at, endedAt: lines.at(-1)!.at, notes, status: 'done', attempts: attempt });
+        return notes;
+      }
+    }
+    deps.diag?.event('notes.part-failed');
+    return `(Notes for this part could not be written; some of its words:)\n${fallbackExcerpt(lines)}`;
+  };
+  const out: string[] = new Array(plan.length);
+  let next = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(MAP_CONCURRENCY, plan.length) }, async () => {
+      while (next < plan.length) {
+        const i = next++;
+        out[i] = await write(plan[i]!);
+      }
+    }),
+  );
+  deps.diag?.event('notes.map', { parts: plan.length, written: written.length });
+  const segments = [...(meeting.segments ?? []), ...written].sort((a, b) => a.from - b.from);
+  return { parts: plan.map((p, i) => ({ ...p, notes: out[i]! })), segments };
+}
+
 /** Write (or rewrite) the summary of a saved meeting. Throws if the AI call fails. */
 export async function summarise(deps: SessionDeps, meeting: Meeting): Promise<Meeting> {
   const memory = await loadMemory(deps, meeting);
   const settings = await deps.getSettings();
-  const { system, user } = buildSummaryPrompt(memory, meeting.transcript);
+  const prompt = buildSummaryPrompt(memory, meeting.transcript);
+  const { system } = prompt;
+  let { user } = prompt;
+  let segments = meeting.segments;
+  // A long meeting is summed up from the notes of its parts (map), then in one final request (reduce).
+  if (!fitsOneRequest(meeting.transcript)) {
+    const reduced = await mapParts(deps, settings, meeting, memory.client.name);
+    user = buildReduceUser(meeting.transcript, reduced.parts, meeting.startedAt);
+    segments = reduced.segments;
+  }
   let text = '';
   await deps.run('summary', { system, user, maxTokens: MAX_TOKENS.summary }, settings, {
     onDelta: (t) => (text += t),
     onProvider: () => {},
   });
   const { summary, practice, review } = splitSummary(text);
-  const done: Meeting = { ...meeting, endedAt: meeting.endedAt ?? deps.now(), summary: summary || null, practice };
+  const done: Meeting = { ...meeting, segments, endedAt: meeting.endedAt ?? deps.now(), summary: summary || null, practice };
   await deps.db.saveMeeting(done);
   // Promises and new facts wait for the owner's review; nothing is confirmed here.
   const proposals = parseReview(review, { clientId: meeting.clientId, meetingId: meeting.id, now: deps.now(), newId });

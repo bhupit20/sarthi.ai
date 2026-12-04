@@ -16,6 +16,12 @@ Written 21 Nov 2026 from a full inspection of the repository at commit
 | [08-roadmap.md](08-roadmap.md) | Planned features with requirements and Alan's decisions |
 | [09-instructions-for-next-agent.md](09-instructions-for-next-agent.md) | Priorities, rules, what must not be changed |
 
+## Update, 4 Dec 2026 (Phase 2, checkpoint 3, uncommitted)
+
+- End-of-meeting notes for long meetings are written from the notes of each part plus the last minutes (`src/core/meeting/notes.ts`, `summarise()` in `session.ts`).
+- A client can be marked Hinglish (experimental; English is the default): the call then uses `whisper-small`, English words in Roman letters and Hindi in Devanagari via a mixed-script prompt (`HINGLISH_PROMPT`). `scripts/hindi-clips.mjs` checks it on synthetic Lekha-voice clips.
+- Details and SIMULATED numbers: `docs/live-reliability.md` §8.
+
 ## Update, 4 Dec 2026 (Phase 2, checkpoint 2, uncommitted)
 
 - Who a client turn is for is decided locally in `src/core/meeting/turnClass.ts` (`classifyTurn`); unsure turns let the model reply `SKIP: <why>`. Skipped remarks show on a Skipped line with an Answer button.
