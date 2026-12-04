@@ -211,3 +211,30 @@ Limits: the notes are only as good as the provider's summary (the transcript
 stays the source of truth and is still sent for the recent minutes); the
 notes requests use the notes provider and its rate limit; no real meeting
 has been run with this yet.
+
+## 7. Phase 2, checkpoint 2 (4 Dec 2026, uncommitted until reviewed)
+
+Fewer answer cards for talk that is not meant for the owner, without losing real questions.
+
+- **`src/core/meeting/turnClass.ts`** — `classifyTurn` sorts each client line into *direct question*, *follow-up*, *needs a response*, *background* (talking to a colleague) or *small talk / call housekeeping*, with a confidence: `strong` (answer), `medium` (answer, but the model may reply `SKIP: <why>`), `none` (Skipped line). Signals: the owner's Meet name (Settings → `myMeetName`, first name too), a sentence opening with someone else's name ("Rahul, can you…"), "you" in the turn, the owner having spoken in the last 30 s, an answer on screen (follow-ups), and the meeting mode. No extra AI call.
+- **Meeting mode** (Settings → Replies → "Meetings are usually"): *one client* (default; questions are taken as being for the owner) or *group* (questions need "you", the owner's name, a follow-up to the card, or the owner having just spoken; plain statements are skipped). The UI never claims to know who was addressed.
+- **`SKIP:`** — medium turns add one instruction to the reply request (`buildSuggestUser` `allowSkip`). `parseSkip` spots it while streaming, nothing reaches the screen, the card is dropped (current or waiting) and the remark goes to the Skipped line.
+- **Skipped line** — "Skipped: “…” · reason. [Answer]". Answer (`session.answerSkipped`, copilot action `answerSkipped`) writes replies for exactly that remark, never with `SKIP:`.
+- **Owner starts speaking** (`onOwnLine`): a strong question still waiting for the client to finish is answered at once; an unsure one is dropped to the Skipped line ("you answered it yourself"). Speaking still never marks a card Used.
+- **Follow-up threads** — a follow-up sends the card on screen with it: its question, the Short reply shown, and what the owner said since (at most 1,500 chars, `THREAD_CHARS`).
+- **Cleaner questions** — skipped lines at the start of a turn are left out of the question a later card answers (they stay in the conversation context).
+- **U3/U1** — read-aloud in *auto* mode also reads a finished answer brought to the screen (Show, Next, Previous, next after Used); Next › / ‹ Previous buttons next to Pin/Used/Dismiss.
+- Small-talk lists: "can you hear me okay", "can you see my screen now", "sorry, you were saying", "go ahead", and "… for today" closings.
+
+Replay (`npm run replay`, **SIMULATED** meetings and the synthetic furniture sample; the fake model never says `SKIP:`, so these numbers come from the local rules alone). The replay noise metric was fixed in this checkpoint (it compared only the first 40 characters, so a real question that began with a background remark counted as noise); the "before" numbers are checkpoint 1 code measured with the fixed metric.
+
+| Meeting | Answered before → after | Noise with its own card before → after | Requests per client line |
+|---|---|---|---|
+| Furniture sample (11 min) | 11/11 → 11/11 | 3/4 → 0/4 | 0.57 → 0.51 |
+| 1 h | 110/116 → 113/116 | 21/54 → 0/54 | 0.72 → 0.64 |
+| 2 h | 233/234 → 233/234 | 47/109 → 0/109 | 0.72 → 0.64 |
+| 4 h | 473/473 → 473/473 | 119/252 → 0/252 | 0.71 → 0.61 |
+
+The simulated noise lines come from a small fixed list the rules were checked against, so real meetings will do worse than 0%; anonymised real transcripts in `tests/fixtures/meetings/` are the next measure. Not built yet: a real call-audio silence signal for the turn wait (it still uses transcript timing), and merging a follow-up into the same card as a section (it gets its own card with the thread in its prompt).
+
+Tests: `tests/core/meeting/turnClass.test.ts` (labelled turns, group mode, `parseSkip`), `tests/core/meeting/sessionTurns.test.ts` (Skipped/Answer, SKIP decline, owner starts speaking, thread context, group mode), `tests/renderer/turns.test.tsx` (Skipped line, Next/Previous), replay threshold: noise answered ≤ 10%.

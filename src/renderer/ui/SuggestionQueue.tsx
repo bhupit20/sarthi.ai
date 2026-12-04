@@ -73,6 +73,16 @@ export function SuggestionQueue({ state, actions }: { state: SessionState; actio
             <Icon name="x" size={16} />
             Dismiss
           </button>
+          {state.history.length > 0 && (
+            <button className="btn" aria-label="Previous answer" data-tip="The answer before this one" onClick={() => actions.showSuggestion?.(state.history[0]!.id)}>
+              ‹ Previous
+            </button>
+          )}
+          {state.pending.length > 0 && (
+            <button className="btn" aria-label="Next question" data-tip="The next waiting question" onClick={() => actions.showSuggestion?.(state.pending[0]!.id)}>
+              Next ›
+            </button>
+          )}
         </div>
       )}
 

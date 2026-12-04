@@ -337,11 +337,21 @@ export class SessionController {
     this.session?.showSuggestion(String(id));
   }
 
-  /** In 'auto' mode, new replies (not rewrites) are read as soon as the Short one is complete. */
+  /** Replies for the remark on the Skipped line. */
+  answerSkipped(): void {
+    this.session?.answerSkipped();
+  }
+
+  /**
+   * In 'auto' mode, new replies (not rewrites) are read as soon as the Short
+   * one is complete, and so is a finished answer brought to the screen (Show,
+   * Next, Previous, or the next waiting one after Used).
+   */
   private maybeReadAloud(before: SessionState, after: SessionState): void {
     if (this.snapshot.readAloud !== 'auto') return;
     const finished = before.suggesting && !after.suggesting && !before.refining && !after.error;
-    if (finished && after.suggestions.short) this.readAloud(after.suggestions.short);
+    const shown = after.currentId !== null && after.currentId !== before.currentId && !after.suggesting && !after.error;
+    if ((finished || shown) && after.suggestions.short) this.readAloud(after.suggestions.short);
   }
 
   /**

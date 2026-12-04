@@ -142,6 +142,8 @@ export interface SuggestExtras {
   code?: string;
   /** Running notes of this meeting from before the recent conversation (segments.meetingMemory). */
   meetingMemory?: string;
+  /** The turn may not be meant for the owner: allow "SKIP: <why>" instead of replies. */
+  allowSkip?: boolean;
 }
 
 /** Notes of the meeting so far, placed before the recent conversation. Empty when there are none. */
@@ -160,6 +162,9 @@ function currentReplies(s: Suggestions): string {
 
 export function buildSuggestUser(transcript: TranscriptLine[], lastClientText: string, extras: SuggestExtras = {}): string {
   const guidance = extras.guidance?.trim() ? `\n\nWhat to keep in mind:\n${extras.guidance.trim()}` : '';
+  const skip = extras.allowSkip
+    ? `\n\nThe client's side may have several people. If the client's last words are clearly not meant for me (they are talking to a colleague, thinking aloud, or it is chit-chat that needs no answer), write only one line: SKIP: <a few words why>. Otherwise write the replies as usual.`
+    : '';
   const refine = extras.refine
     ? `\n\nMy current replies are:\n${currentReplies(extras.refine.current)}\n\n${REFINE_INSTRUCTIONS[extras.refine.kind]} Keep the three labels (SHORT, DETAILED, SAFE).`
     : '';
@@ -174,7 +179,7 @@ export function buildSuggestUser(transcript: TranscriptLine[], lastClientText: s
       ? '\n\nAfter the three replies, add one more line that starts with "HINDI:" and gives the meaning of what the client just said, in simple everyday Hindi written in Devanagari, in one or two short sentences. Keep names, numbers and technical words as they are.'
       : '';
   return `${memoryBlock(extras.meetingMemory)}The conversation so far:
-${conversation(transcript, LIMITS.liveTranscriptChars)}${knowledge}${code}${guidance}${refine}${hindi}
+${conversation(transcript, LIMITS.liveTranscriptChars)}${knowledge}${code}${guidance}${skip}${refine}${hindi}
 
 Give me the three replies (SHORT, DETAILED, SAFE) to what the client just said:
 ${lastClientText}`;
@@ -323,6 +328,15 @@ function clean(text: string): string {
     .trim()
     .replace(/^["“”']+|["“”']+$/g, '')
     .trim();
+}
+
+/**
+ * The model declined: "SKIP: talking to a colleague". Returns the reason
+ * ('' when none was given yet), or null when the text is a normal reply.
+ */
+export function parseSkip(text: string): string | null {
+  const m = text.match(/^\s*[*_]*SKIP\b[*_]*\s*:?\s*([^\n]*)/i);
+  return m ? clean(m[1] ?? '').replace(/[*_]+$/, '').trim() : null;
 }
 
 /** Read the labelled replies out of the model's text, which may still be half written. */

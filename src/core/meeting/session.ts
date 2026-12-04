@@ -18,10 +18,11 @@ import { analyseIntent, intentGuidance, intentLabels } from './intent';
 import { MAX_HOLD_MS, replyWaitMs, turnShape, type ReplyTiming } from './turnGate';
 import { matchPrepared, type PreparedAnswer } from './prepared';
 import {
-  buildFollowUpPrompt, buildQuickTypeUser, buildScreenUser, splitEmail, buildSuggestUser, buildSummaryPrompt, buildSystem, parseSuggestions, splitScreenAnswer, splitSummary,
+  buildFollowUpPrompt, buildQuickTypeUser, buildScreenUser, splitEmail, buildSuggestUser, buildSummaryPrompt, buildSystem, parseSkip, parseSuggestions, splitScreenAnswer, splitSummary,
   type Memory, type RefineKind,
 } from './prompts';
 import { latestClientTurn } from './turns';
+import { classifyTurn, ownerNames, type MeetingMode } from './turnClass';
 import {
   SEGMENT_MAX_TOKENS, SEGMENT_TIMEOUT_MS, buildSegmentPrompt, cleanSegmentNotes, dueSegment, meetingMemory, retryDue, retryWait,
 } from './segments';
@@ -46,6 +47,8 @@ export interface SessionState {
   prepared: PreparedAnswer | null;
   /** The latest client remark that was heard but judged to need no reply. */
   skipped: string | null;
+  /** Why it was skipped ("talking to Rahul", "small talk", or the AI's reason). */
+  skippedWhy: string | null;
   /** What was noticed in the client's words ("2 questions", "Concern"). */
   intent: string[];
   /** Set while the replies on screen are being rewritten. */
@@ -190,6 +193,7 @@ const INITIAL: SessionState = {
   meeting: null,
   prepared: null,
   skipped: null,
+  skippedWhy: null,
   intent: [],
   refining: null,
   style: 'natural',
@@ -211,6 +215,8 @@ const INITIAL: SessionState = {
 /** What the replies on screen answer, kept so they can be rewritten. */
 interface ReplyTarget {
   focus: string;
+  /** The turn was not clearly meant for the owner: the model may answer "SKIP: <why>" instead of replies. */
+  allowSkip?: boolean;
   guidance: string;
   labels: string[];
   /** Matching passages from the owner's documents, ready for the prompt. */
@@ -220,6 +226,9 @@ interface ReplyTarget {
   code: string;
   codeSources: string[];
 }
+
+/** At most this much of the answer on screen goes with a follow-up question. */
+const THREAD_CHARS = 1500;
 
 /** One meeting from start to saved summary. Knows nothing about the UI or Chrome. */
 export class MeetingSession {
@@ -250,7 +259,15 @@ export class MeetingSession {
   /** How long to wait for the client to finish a thought. */
   private timing: ReplyTiming = 'balanced';
   /** A reply is due once the client has been quiet long enough. */
-  private trigger: { prepared: PreparedAnswer | null; since: number } | null = null;
+  private trigger: { prepared: PreparedAnswer | null; since: number; strong: boolean } | null = null;
+  /** One client or a group call (Settings → Replies). */
+  private mode: MeetingMode = 'one';
+  /** Names the owner goes by in the call. */
+  private names: string[] = [];
+  /** When the owner last spoke (0: not yet). */
+  private lastOwnAt = 0;
+  /** Client lines judged not meant for the owner: left out of the question a later card answers. */
+  private quiet = new WeakSet<TranscriptLine>();
   private triggerTimer: ReturnType<typeof setTimeout> | null = null;
   private currentId: string | null = null;
   /** When the answer on screen appeared. */
@@ -322,6 +339,9 @@ export class MeetingSession {
     this.system = buildSystem(memory);
     this.prepared = memory.prepared ?? [];
     this.replyToEverything = settings.replyTo === 'everything';
+    this.mode = settings.meetingMode === 'group' ? 'group' : 'one';
+    this.names = ownerNames(settings.myMeetName ?? '');
+    this.lastOwnAt = 0;
     const lastClient = [...meeting.transcript].reverse().find((l) => !l.own);
     this.latestClientText = lastClient?.text ?? '';
     this.target = null;
@@ -413,21 +433,50 @@ export class MeetingSession {
     // Judge the newest sentence on its own: small talk after a question keeps the replies on screen.
     const turn = latestClientTurn(this.meeting.transcript);
     const before = turn.lines.length > 1 ? turn.lines[turn.lines.length - 2]!.text : turn.previous;
-    const intent = analyseIntent(line.text, before);
+    const decision = classifyTurn({
+      text: line.text,
+      previous: before,
+      names: this.names,
+      sinceOwnerSpoke: this.lastOwnAt > 0 ? line.at - this.lastOwnAt : null,
+      cardShown: this.currentId !== null && hasReplies(this.state.suggestions),
+      mode: this.mode,
+    });
+    this.deps.diag?.event('turn.class', { kind: decision.kind, confidence: decision.confidence });
     // Small talk after a question that is already waiting ("okay") neither answers it nor delays it.
-    if (this.trigger !== null && intent.kinds.includes('smalltalk')) return;
-    // More words of a question that is already waiting extend the wait instead of starting another answer.
+    if (this.trigger !== null && decision.kind === 'smalltalk') return;
+    // More words of a question that is already waiting extend the wait instead of starting another answer
+    // (a remark to a colleague in the middle does too: the question it interrupts still gets its answer).
     const continuing = this.trigger !== null && analyseIntent(turn.text, turn.previous).needsReply;
-    if (prepared || this.replyToEverything || intent.needsReply || continuing) this.scheduleTrigger(prepared, turn.text);
-    else this.set({ skipped: line.text });
+    if (prepared || this.replyToEverything || decision.confidence !== 'none' || continuing) {
+      this.scheduleTrigger(prepared, turn.text, Boolean(prepared) || this.replyToEverything || decision.confidence === 'strong');
+    } else {
+      this.quiet.add(line);
+      this.set({ skipped: line.text, skippedWhy: decision.why });
+    }
   }
 
   /**
    * The owner spoke. Speaking never decides that the answer on screen was
    * used ("let me think about that" is not an answer): only Used, Dismiss
-   * or Show moves it. Kept as the place for owner-turn signals later.
+   * or Show moves it. A clear question still waiting for the client to
+   * finish is answered at once (the owner is already replying); an unsure
+   * one is dropped to the Skipped line, where Answer still gets replies.
    */
-  private onOwnLine(_line: TranscriptLine): void {}
+  private onOwnLine(line: TranscriptLine): void {
+    this.lastOwnAt = line.at;
+    const trigger = this.trigger;
+    if (!trigger || this.state.phase !== 'live') return;
+    if (trigger.strong) {
+      if (this.triggerTimer) clearTimeout(this.triggerTimer);
+      this.deps.diag?.event('turn.owner-started', { fired: true });
+      this.fireTrigger();
+      return;
+    }
+    this.cancelTrigger();
+    this.deps.diag?.event('turn.owner-started', { fired: false });
+    const focus = latestClientTurn(this.state.transcript.slice(0, -1)).text || this.latestClientText;
+    if (focus) this.set({ skipped: focus, skippedWhy: 'you answered it yourself' });
+  }
 
   /**
    * The client said something that needs a reply. Wait until the thought
@@ -435,10 +484,11 @@ export class MeetingSession {
    * sentence is cut off), so a question that arrives in pieces is answered
    * once. A long monologue is answered after MAX_HOLD_MS anyway.
    */
-  private scheduleTrigger(prepared: PreparedAnswer | null, turnText: string): void {
+  private scheduleTrigger(prepared: PreparedAnswer | null, turnText: string, strong = true): void {
     const now = this.deps.now();
     const since = this.trigger?.since ?? now;
-    this.trigger = { prepared: prepared ?? this.trigger?.prepared ?? null, since };
+    // Once any part of the turn was clearly for the owner, the whole turn is.
+    this.trigger = { prepared: prepared ?? this.trigger?.prepared ?? null, since, strong: strong || (this.trigger?.strong ?? false) };
     const shape = turnShape(turnText);
     const wanted = prepared ? Math.min(replyWaitMs(shape, this.timing), 300) : replyWaitMs(shape, this.timing);
     const wait = Math.max(0, Math.min(wanted, MAX_HOLD_MS - (now - since)));
@@ -459,7 +509,33 @@ export class MeetingSession {
     this.trigger = null;
     if (!trigger || this.state.phase !== 'live') return;
     this.deps.diag?.timing('turn.wait', this.deps.now() - trigger.since);
-    this.suggest({ prepared: trigger.prepared, auto: true });
+    this.suggest({ prepared: trigger.prepared, auto: true, allowSkip: !trigger.strong });
+  }
+
+  /** Replies for the remark on the Skipped line, even though it did not seem to need one. */
+  answerSkipped(): void {
+    if (this.state.phase !== 'live' || !this.state.skipped) return;
+    this.cancelTrigger();
+    this.suggest({ focus: this.state.skipped });
+  }
+
+  /**
+   * The model said the turn was not meant for the owner ("SKIP: talking to
+   * a colleague"). Its card goes away and the remark shows on the Skipped
+   * line with an Answer button; nothing else on screen moves.
+   */
+  private decline(id: string, focus: string, why: string): void {
+    this.deps.diag?.event('suggest.declined');
+    this.stopRun(id);
+    this.targets.delete(id);
+    this.coverage.delete(id);
+    if (id === this.currentId) {
+      this.clearScreen();
+      this.set({ skipped: focus, skippedWhy: why });
+      this.promoteNext();
+      return;
+    }
+    this.set({ pending: this.state.pending.filter((c) => c.id !== id), skipped: focus, skippedWhy: why });
   }
 
   /** Save the running meeting within SAVE_EVERY_MS (one write for many lines). */
@@ -509,19 +585,24 @@ export class MeetingSession {
    * With `since`, only the client's words from that point in the transcript:
    * a waiting question covers what came after the answer before it.
    */
-  private currentTarget(since = 0): ReplyTarget {
+  private currentTarget(since = 0, forced?: string): ReplyTarget {
     const transcript = this.state.transcript;
     const turn = latestClientTurn(since > 0 ? transcript.slice(since) : transcript);
     const previous = since > 0 ? ([...transcript.slice(0, since)].reverse().find((l) => !l.own)?.text ?? '') : turn.previous;
-    const focus = turn.text || (since > 0 ? '' : this.latestClientText);
+    // "Amit, send him the file. Okay. We are worried about speed." asks about speed only.
+    const lines = [...turn.lines];
+    while (lines.length > 1 && this.quiet.has(lines[0]!)) lines.shift();
+    const turnText = lines.map((l) => l.text).join(' ');
+    const focus = forced ?? (turnText || (since > 0 ? '' : this.latestClientText));
     const intent = analyseIntent(focus, previous);
+    const thread = intent.followUp ? this.threadContext() : '';
     // A follow-up ("And for mobile?") is searched together with what it follows.
     const query = intent.followUp && previous ? `${previous} ${focus}` : focus;
     const hits = this.knowledge.search(query);
     const codeHits = this.code.search(query, 4);
     return {
       focus,
-      guidance: intentGuidance(intent, previous),
+      guidance: [intentGuidance(intent, previous), thread].filter(Boolean).join('\n'),
       labels: intentLabels(intent),
       knowledge: formatPassages(hits, LIMITS.knowledgeChars),
       sources: [...new Set(hits.map((h) => h.passage.docName))],
@@ -531,12 +612,27 @@ export class MeetingSession {
   }
 
   /**
+   * A follow-up builds on the answer on screen: the question it answered,
+   * the short reply shown, and what the owner said since (THREAD_CHARS at most).
+   */
+  private threadContext(): string {
+    if (!this.currentId || !hasReplies(this.state.suggestions)) return '';
+    const shown = this.state.suggestions.short ?? this.state.suggestions.safe ?? '';
+    const said = this.state.transcript
+      .filter((l) => l.own && l.at >= this.currentSince)
+      .map((l) => l.text)
+      .join(' ');
+    const text = `This follows up the earlier question "${this.state.lastClientText}". The reply I was shown: "${shown}".${said ? ` What I have said since: "${said}".` : ''} Build on that; do not repeat it.`;
+    return text.length > THREAD_CHARS ? `${text.slice(0, THREAD_CHARS - 1)}…` : text;
+  }
+
+  /**
    * Ask for replies. An automatic request never takes the place of an
    * answer the owner can still read: its question waits in the queue and is
    * answered in the background. `again` writes the same question's answer
    * once more (after a style change); `refine` rewrites it in place.
    */
-  private suggest(opts: { prepared?: PreparedAnswer | null; auto?: boolean; refine?: RefineKind; again?: boolean } = {}): void {
+  private suggest(opts: { prepared?: PreparedAnswer | null; auto?: boolean; refine?: RefineKind; again?: boolean; allowSkip?: boolean; focus?: string } = {}): void {
     const refine = opts.refine && this.target ? opts.refine : undefined;
     const again = !refine && opts.again === true && this.target !== null;
     const automatic = opts.auto === true && !refine;
@@ -546,10 +642,10 @@ export class MeetingSession {
     const writing = this.currentId !== null && this.state.suggesting && !this.state.refining;
     if (automatic && (showing || writing)) {
       if (writing && !showing) this.deps.diag?.event('suggest.kept-writing');
-      this.queueQuestion(opts.prepared ?? null);
+      this.queueQuestion(opts.prepared ?? null, opts.allowSkip === true);
       return;
     }
-    const target = refine || again ? this.target! : this.currentTarget();
+    const target = refine || again ? this.target! : { ...this.currentTarget(0, opts.focus), allowSkip: automatic && opts.allowSkip === true };
 
     if (automatic) {
       // Already answered, or already waiting: no second answer for the same words.
@@ -600,6 +696,7 @@ export class MeetingSession {
       lastClientText: target.focus,
       prepared,
       skipped: null,
+      skippedWhy: null,
       intent: target.labels,
       refining: refine ?? null,
       replyMs: null,
@@ -628,9 +725,11 @@ export class MeetingSession {
       hindi: this.state.hindi,
       refine: o.refine ? { kind: o.refine, current: o.current } : undefined,
       meetingMemory: this.earlierNotes(),
+      allowSkip: target.allowSkip === true && !o.refine,
     });
     let text = '';
     let timed = false;
+    let declined: string | null = null;
     void (async () => {
       try {
         const settings = await this.deps.getSettings();
@@ -643,6 +742,10 @@ export class MeetingSession {
             onDelta: (t) => {
               if (!alive()) return;
               text += t;
+              if (target.allowSkip && !o.refine) {
+                declined = parseSkip(text);
+                if (declined !== null || /^\s*[*_]*S?K?I?P?$/i.test(text)) return;
+              }
               const parsed = parseSuggestions(text);
               if (o.refine && Object.keys(parsed).length === 0) return;
               // A rewrite asks for new replies only; the Hindi meaning of the client's words stays.
@@ -663,8 +766,14 @@ export class MeetingSession {
             },
           },
         );
+        if (alive() && declined !== null) {
+          this.decline(id, target.focus, declined || 'not meant for you');
+          return;
+        }
         if (alive()) {
           this.deps.diag?.timing('suggest.total', this.deps.now() - requestedAt);
+          // A reply that started like "SK…" but was not a skip is shown in full now.
+          if (target.allowSkip && !timed) this.patchCard(id, { suggestions: parseSuggestions(text) });
           this.patchCard(id, { suggesting: false });
         }
       } catch (error) {
@@ -758,14 +867,14 @@ export class MeetingSession {
    * being written is never thrown away (a slow provider may be seconds from
    * its first words) and the new words get their own waiting card.
    */
-  private queueQuestion(prepared: PreparedAnswer | null): void {
+  private queueQuestion(prepared: PreparedAnswer | null, allowSkip = false): void {
     const now = this.deps.now();
     const fresh = this.state.pending.filter((c) => now - c.createdAt < PENDING_MAX_AGE_MS);
     const last = fresh.at(-1);
     const supersede = last !== undefined && !hasReplies(last.suggestions) && !this.runs.has(last.id) && !last.error;
     const before = supersede ? fresh.at(-2) : last;
     const since = (before ? this.coverage.get(before.id) : undefined) ?? this.coverage.get(this.currentId ?? '') ?? 0;
-    const target = this.currentTarget(since);
+    const target = { ...this.currentTarget(since), allowSkip };
     if (!target.focus.trim()) return;
     if (this.isKnownQuestion(target.focus)) {
       this.deps.diag?.event('suggest.skipped', { why: 'duplicate' });
@@ -938,6 +1047,7 @@ export class MeetingSession {
       aiNotice: null,
       refining: null,
       skipped: null,
+      skippedWhy: null,
       currentId: card.id,
     });
     this.ensureRunning(card);

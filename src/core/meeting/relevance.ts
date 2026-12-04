@@ -17,7 +17,7 @@ const SMALL_TALK_WORDS = new Set(
   sounds that this works work for to me it is was makes make sense got i see understood understand noted
   agreed agree absolutely exactly definitely totally indeed of course
   hello hi hey there everyone all guys morning afternoon evening good day
-  bye goodbye talk soon see later take care catch up
+  bye goodbye talk soon see later take care catch up today
   rush hurry your time worries problem problems
   welcome pleasure
   `

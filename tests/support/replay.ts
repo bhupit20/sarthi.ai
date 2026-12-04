@@ -35,6 +35,10 @@ export interface ReplayMetrics {
   /** Background talk and small talk that still got an answer card. */
   answeredNoise: number;
   noise: number;
+  /** Turns that needed an answer and got none, for reading why. */
+  unanswered: Array<{ text: string; label: TurnLabel }>;
+  /** Background talk or small talk that got an answer card of its own. */
+  noiseAnswered: string[];
   /** Answers pushed out of the queue unread (shown as "Missed"). */
   missed: number;
   /** An answer with replies taken off screen within 15 s without the owner acting. */
@@ -66,7 +70,8 @@ function fakeNotes(user: string): string {
   return `Topics:\n- Store work\nDecided:\n- None\nNumbers and dates:\n${numbers.length ? numbers.map((n) => `- ${n}`).join('\n') : '- None'}\nOpen questions:\n- None`;
 }
 
-const key = (text: string) => text.toLowerCase().replace(/[^a-z0-9 ]/g, '').slice(0, 40);
+const full = (text: string) => text.toLowerCase().replace(/[^a-z0-9 ]/g, '').replace(/\s+/g, ' ').trim();
+const key = (text: string) => full(text).slice(0, 40);
 
 export async function replayMeeting(script: MeetingScript, o: { ownerUsesAnswers?: boolean } = {}): Promise<ReplayMetrics> {
   const db = await openDb(`replay-${newId()}`);
@@ -87,6 +92,8 @@ export async function replayMeeting(script: MeetingScript, o: { ownerUsesAnswers
 
   // Every question an answer card was made for, and when answers left the screen.
   const questions = new Set<string>();
+  /** The same questions in full, for telling a card about a remark alone from a card that starts with it. */
+  const fullQuestions = new Set<string>();
   const cards = (s: SessionState): SuggestionCard[] => [...s.pending, ...s.history, ...(s.pinned ? [s.pinned] : [])];
   let endedByItself = false;
   let current: { id: string | null; since: number; replies: boolean } = { id: null, since: 0, replies: false };
@@ -94,8 +101,14 @@ export async function replayMeeting(script: MeetingScript, o: { ownerUsesAnswers
   let replacedUnder15s = 0;
   session.subscribe((s) => {
     if (s.phase !== 'live') endedByItself = true;
-    if (s.lastClientText && (s.suggesting || s.suggestions.short)) questions.add(key(s.lastClientText));
-    for (const card of cards(s)) questions.add(key(card.question));
+    if (s.lastClientText && (s.suggesting || s.suggestions.short)) {
+      questions.add(key(s.lastClientText));
+      fullQuestions.add(full(s.lastClientText));
+    }
+    for (const card of cards(s)) {
+      questions.add(key(card.question));
+      fullQuestions.add(full(card.question));
+    }
     if (s.currentId !== current.id) {
       const now = Date.now();
       if (current.id && current.replies && now - current.since < 15_000 && lastOwnerAction < current.since) replacedUnder15s++;
@@ -148,8 +161,8 @@ export async function replayMeeting(script: MeetingScript, o: { ownerUsesAnswers
   const answeredBy = (text: string) => [...questions].some((q) => q.includes(key(text).slice(0, 30)) || key(text).includes(q.slice(0, 30)));
   // Background talk or small talk counts as answered only when a card is mostly that line (not a question it was part of).
   const answeredAlone = (text: string) => {
-    const k = key(text);
-    return [...questions].some((q) => q === k || (q.includes(k) && q.length <= k.length * 1.5));
+    const k = full(text);
+    return [...fullQuestions].some((q) => q === k || (q.includes(k) && q.length <= k.length * 1.5));
   };
   const recalled = recallPrompts.filter((r) => live.some((c) => c.req.user.includes(r.text) && r.expect.every((e) => c.req.user.includes(e)))).length;
   const state = session.getState();
@@ -166,6 +179,8 @@ export async function replayMeeting(script: MeetingScript, o: { ownerUsesAnswers
     needsAnswer: needs.length,
     answeredNoise: noise.filter((t) => answeredAlone(t.text)).length,
     noise: noise.length,
+    unanswered: needs.filter((t) => !answeredBy(t.text)),
+    noiseAnswered: noise.filter((t) => answeredAlone(t.text)).map((t) => t.text),
     missed: state.history.filter((c) => c.status === 'missed').length,
     replacedUnder15s,
     liveRequests: live.length,

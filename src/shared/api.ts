@@ -44,6 +44,7 @@ export type CopilotAction =
   | { type: 'useSuggestion' }
   | { type: 'dismissSuggestion' }
   | { type: 'showSuggestion'; id: string }
+  | { type: 'answerSkipped' }
   | { type: 'readAloud'; text: string }
   | { type: 'voiceStart'; mode: VoiceMode; target: VoiceTarget }
   | { type: 'voiceStop' }

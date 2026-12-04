@@ -72,6 +72,7 @@ function Copilot() {
               useSuggestion: () => api.copilot.act({ type: 'useSuggestion' }),
               dismissSuggestion: () => api.copilot.act({ type: 'dismissSuggestion' }),
               showSuggestion: (id) => api.copilot.act({ type: 'showSuggestion', id }),
+              answerSkipped: () => api.copilot.act({ type: 'answerSkipped' }),
               readAloud: (text) => api.copilot.act({ type: 'readAloud', text }),
               stopReading: () => api.copilot.act({ type: 'stopReading' }),
               voiceStart: (mode, target) => api.copilot.act({ type: 'voiceStart', mode, target }),

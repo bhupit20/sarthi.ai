@@ -88,7 +88,7 @@ const REFERS_BACK = /\b(?:it|that|this|those|these|them|the same|as well|too|ins
 
 /** A question-shaped sentence that is really small talk ("How are you?"). */
 const SOCIAL_QUESTION =
-  /^(?:hi|hello|hey|good (?:morning|afternoon|evening))?[ ,]*(?:how are you(?: doing)?(?: today)?|how's it going|how is it going|how have you been|how was your (?:weekend|day|week)|can you hear me|can you see my screen|you there|are you there)\??$/i;
+  /^(?:hi|hello|hey|good (?:morning|afternoon|evening))?[ ,]*(?:how are you(?: doing)?(?: today)?|how's it going|how is it going|how have you been|how was your (?:weekend|day|week)|can you hear me(?: now| okay| ok| alright| clearly)?|can you see my screen(?: now| okay| ok| clearly)?|you there|are you there|(?:sorry,? )?(?:you were saying|what were you saying|go on|go ahead))\??$/i;
 
 function isQuestion(sentence: string): boolean {
   const s = sentence.trim();

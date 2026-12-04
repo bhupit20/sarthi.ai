@@ -74,6 +74,7 @@ export function App({ services }: { services: Services }) {
       else if (action.type === 'useSuggestion') controller.markUsed();
       else if (action.type === 'dismissSuggestion') controller.dismissSuggestion();
       else if (action.type === 'showSuggestion') controller.showSuggestion(String(action.id));
+      else if (action.type === 'answerSkipped') controller.answerSkipped();
       else if (action.type === 'readAloud') controller.readAloud(String(action.text));
       else if (action.type === 'stopReading') controller.stopReading();
       else if (action.type === 'voiceStart') void controller.voiceStart(action.mode, action.target);

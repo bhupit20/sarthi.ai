@@ -36,6 +36,8 @@ export interface Settings {
   myMeetName: string;
   /** "questions": skip small talk. "everything": suggest replies for every client remark. */
   replyTo: 'questions' | 'everything';
+  /** One client (a question is almost always for me) or a group call (answer only clear signals). Missing = one. */
+  meetingMode?: 'one' | 'group';
   /** The owner's own Google OAuth client ID, for Drive and Calendar. Empty = not used. */
   googleClientId: string;
   /** Also transcribe the owner's microphone (shown as Me). */

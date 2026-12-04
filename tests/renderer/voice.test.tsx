@@ -95,7 +95,7 @@ describe('LiveView voice placement', () => {
   it('has Speak in the bottom bar and shows the result above the replies', () => {
     const state = {
       phase: 'live', listening: true, lastClientText: 'Can you add visit tracking?', suggesting: false, quickType: null, provider: null, error: null,
-      lineCount: 0, transcript: [], meeting: null, prepared: null, skipped: null, intent: [], refining: null, style: 'natural', replyMs: null,
+      lineCount: 0, transcript: [], meeting: null, prepared: null, skipped: null, skippedWhy: null, intent: [], refining: null, style: 'natural', replyMs: null,
       sources: [], hindi: false, screen: null,
       suggestions: { short: 'Yes.', detailed: 'Yes, we can add visit tracking.', safe: 'Let me check.' },
       voice: voice({ phase: 'done', heard: 'make it technical', answer: 'We will review the Visit module first.' }),

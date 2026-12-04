@@ -16,6 +16,12 @@ Written 21 Nov 2026 from a full inspection of the repository at commit
 | [08-roadmap.md](08-roadmap.md) | Planned features with requirements and Alan's decisions |
 | [09-instructions-for-next-agent.md](09-instructions-for-next-agent.md) | Priorities, rules, what must not be changed |
 
+## Update, 4 Dec 2026 (Phase 2, checkpoint 2, uncommitted)
+
+- Who a client turn is for is decided locally in `src/core/meeting/turnClass.ts` (`classifyTurn`); unsure turns let the model reply `SKIP: <why>`. Skipped remarks show on a Skipped line with an Answer button.
+- Settings has a meeting mode (one client / group). A follow-up sends the card on screen with it. A clear waiting question is answered as soon as the owner starts speaking.
+- Details and SIMULATED replay numbers: `docs/live-reliability.md` §7.
+
 ## Update, 4 Dec 2026 (Phase 2, checkpoint 1)
 
 - Phase 1 is committed (`0b17dab`) and pushed to `feature/live-reliability`.

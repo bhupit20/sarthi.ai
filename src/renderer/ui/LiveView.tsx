@@ -36,6 +36,8 @@ export interface LiveActions {
   useSuggestion?(): void;
   dismissSuggestion?(): void;
   showSuggestion?(id: string): void;
+  /** Replies for the remark on the Skipped line. */
+  answerSkipped?(): void;
   /** Spoken instructions (Hindi, Hinglish or English). */
   voiceStart?(mode: VoiceMode, target: VoiceTarget): void;
   voiceStop?(): void;
@@ -147,8 +149,15 @@ export function LiveView({ state, actions, status, compact = false, speech, voic
           <span>Hindi meaning</span>
         </label>
         {state.skipped && (
-          <p className="muted skipped">
-            Then: “{state.skipped}” · No reply needed. Press Alt+S if you want one.
+          <p className="muted skipped" role="status">
+            Skipped: “{state.skipped}”{state.skippedWhy ? ` · ${state.skippedWhy}` : ' · No reply needed'}.{' '}
+            {actions.answerSkipped ? (
+              <button className="btn" onClick={() => actions.answerSkipped?.()}>
+                Answer
+              </button>
+            ) : (
+              'Press Alt+S if you want one.'
+            )}
           </p>
         )}
       </section>

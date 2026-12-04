@@ -130,6 +130,7 @@ export function LiveScreen({
           useSuggestion: () => controller.markUsed(),
           dismissSuggestion: () => controller.dismissSuggestion(),
           showSuggestion: (id) => controller.showSuggestion(id),
+          answerSkipped: () => controller.answerSkipped(),
           readAloud: (text) => controller.readAloud(text),
           stopReading: () => controller.stopReading(),
           voiceStart: (mode, target) => void controller.voiceStart(mode, target),

@@ -46,6 +46,8 @@ describe('meeting replay', () => {
     // Far fewer AI requests than client lines; every question that needs an answer gets one.
     expect(m.requestsPerClientLine).toBeLessThan(0.9);
     expect(m.answered / m.needsAnswer).toBeGreaterThanOrEqual(0.9);
+    // Talk to colleagues and small talk almost never get an answer card of their own (checkpoint 1: 39–47%).
+    expect(m.answeredNoise / m.noise).toBeLessThanOrEqual(0.1);
     // Answers stay on screen long enough to read.
     expect(m.replacedUnder15s).toBe(0);
     // The meeting is summed up as it goes, and facts from the first minutes still reach the prompt hours later.

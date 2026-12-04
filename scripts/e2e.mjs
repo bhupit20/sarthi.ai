@@ -76,6 +76,21 @@ const byUrl = async (part) => {
   }
   throw new Error(`no window ${part}`);
 };
+/**
+ * The fake AI gives every question the same replies, so the same Short reply can be on the page more than
+ * once when two cards are visible (the answer on screen, plus a pinned one or one being rewritten). Wait for
+ * it in the answer on screen, and log where any other copy is so a real duplicate would be noticed.
+ */
+const onScreen = async (page, text, when) => {
+  await page.locator('.reply-short').getByText(text).waitFor();
+  const all = page.getByText(text);
+  const count = await all.count();
+  if (count > 1) {
+    const where = await all.evaluateAll((els) => els.map((e) => e.closest('[aria-label]')?.getAttribute('aria-label') || e.closest('[class]')?.className || e.tagName));
+    console.log(`     note: the Short reply is on the copilot ${count} times ${when}:`, JSON.stringify(where));
+  }
+};
+
 const shot = async (name) => {
   const png = await app.evaluate(async ({ BrowserWindow }, part) => {
     const w = BrowserWindow.getAllWindows().find((x) => x.webContents.getURL().includes(part));
@@ -179,10 +194,10 @@ try {
   check(true, 'a pinned answer can be put back on screen');
   await copilot.getByRole('button', { name: 'Shorter' }).click();
   await copilot.getByRole('button', { name: 'Shorter' }).waitFor();
-  await copilot.getByText('Sure, I can have it ready by Friday.').waitFor();
+  await onScreen(copilot, 'Sure, I can have it ready by Friday.', 'after Shorter');
   check(true, 'replies can be rewritten (Shorter) from the copilot');
   await copilot.getByLabel('Style', { exact: true }).selectOption('professional');
-  await copilot.getByText('Sure, I can have it ready by Friday.').waitFor();
+  await onScreen(copilot, 'Sure, I can have it ready by Friday.', 'after the style change');
   check((await dash.getByLabel('Style', { exact: true }).inputValue()) === 'professional', 'the reply style can be switched from the copilot');
   // Read-aloud: the Mac's voice (silent in tests) reads the Short reply; it can be stopped.
   await copilot.getByRole('button', { name: 'Read Short reply aloud' }).click();
@@ -394,7 +409,8 @@ try {
   }
   check(errors.length === 0, `no page errors${errors.length ? ': ' + errors.slice(0, 3).join(' | ') : ''}`);
 } catch (error) {
-  console.log('FAIL', String(error.message ?? error).split('\n')[0]);
+  // The first lines name the elements a strict-mode locator matched, which is what explains most failures.
+  console.log('FAIL', String(error.message ?? error).split('\n').slice(0, 8).join('\n     '));
   failed = true;
   await shot('failure-dashboard').catch(() => {});
   await shot('copilot-failure').catch(() => {});

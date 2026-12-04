@@ -287,6 +287,23 @@ export function SettingsView({ services, controller }: { services: Services; con
           </span>
         </div>
         <div className="field">
+          <label className="field-label" htmlFor="meeting-mode">
+            Meetings are usually
+          </label>
+          <select
+            id="meeting-mode"
+            value={settings.meetingMode ?? 'one'}
+            onChange={(e) => update({ ...settings, meetingMode: e.target.value === 'group' ? 'group' : 'one' })}
+          >
+            <option value="one">With one client</option>
+            <option value="group">With a group on the client's side</option>
+          </select>
+          <span className="field-help">
+            With a group, questions get replies only when they mention you, say “you” right after you spoke, or follow up your answer. Remarks to a
+            colleague by name (“Rahul, send the sheet”) are skipped either way; the Skipped line has an Answer button.
+          </span>
+        </div>
+        <div className="field">
           <label className="field-label" htmlFor="reply-style-default">
             Reply style
           </label>
