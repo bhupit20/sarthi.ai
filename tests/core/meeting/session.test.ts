@@ -2,7 +2,7 @@ import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NoApiKeyError, ProviderError } from '../../../src/core/ai/providers';
 import type { JobRequest, RunCallbacks } from '../../../src/core/ai/run';
-import { MeetingSession, draftFollowUp, errorMessage, type SessionDeps } from '../../../src/core/meeting/session';
+import { MeetingSession, SAVE_EVERY_MS, draftFollowUp, errorMessage, type SessionDeps } from '../../../src/core/meeting/session';
 import { DEFAULT_SETTINGS } from '../../../src/core/shared/defaults';
 import type { PreparedAnswer } from '../../../src/core/meeting/prepared';
 import type { Client, Job, Settings } from '../../../src/core/shared/types';
@@ -168,8 +168,10 @@ describe('MeetingSession', () => {
     expect(session.getState().error).toBeNull();
   });
 
-  it('saves the meeting as a draft after the first line, before the meeting ends', async () => {
+  it('saves the meeting as a draft within a few seconds of the first line, before the meeting ends', async () => {
     await say('b1', 'Sarah', 'When can you deliver the first version?');
+    await vi.advanceTimersByTimeAsync(SAVE_EVERY_MS);
+    await settle();
     const drafts = await db.unfinishedMeetings();
     expect(drafts).toHaveLength(1);
     expect(drafts[0]).toMatchObject({ clientId: client.id, endedAt: null });
@@ -442,13 +444,35 @@ describe('MeetingSession', () => {
 
   it('continues an unfinished meeting with its earlier lines', async () => {
     await say('c1', 'Sarah', 'We need the first version by Friday.');
+    await vi.advanceTimersByTimeAsync(SAVE_EVERY_MS);
+    await settle();
     const [draft] = await db.unfinishedMeetings();
     const second = new MeetingSession({ db, getSettings: async () => settings, getProfile: async () => ({ text: '' }), run: (async () => {}) as SessionDeps['run'], now: () => Date.now() });
     await second.resume(draft!);
     expect(second.getState()).toMatchObject({ phase: 'live', lineCount: 1 });
     second.addSpeech('client', 'And the price is important too');
+    await vi.advanceTimersByTimeAsync(SAVE_EVERY_MS);
     await settle();
     expect((await db.unfinishedMeetings())[0]!.transcript).toHaveLength(2);
+  });
+
+  it('writes many lines as one save, and saves everything at once when the meeting ends', async () => {
+    const puts = vi.spyOn(db, 'saveMeeting');
+    puts.mockClear();
+    session.addSpeech('client', 'We looked at the store.');
+    session.addSpeech('me', 'Okay, good.');
+    session.addSpeech('client', 'The colours are fine.');
+    for (let i = 0; i < 8; i++) await new Promise((r) => setImmediate(r));
+    expect(puts).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(SAVE_EVERY_MS);
+    await settle();
+    expect(puts).toHaveBeenCalledTimes(1);
+    session.addSpeech('client', 'One last thing before we stop.');
+    const ended = await session.endNow();
+    expect(ended.transcript).toHaveLength(4);
+    const saved = (await db.listMeetings(client.id))[0]!;
+    expect(saved.transcript).toHaveLength(4);
+    expect(saved.endedAt).not.toBeNull();
   });
 
   it('answers a second thought as its own waiting question once the first is being written', async () => {

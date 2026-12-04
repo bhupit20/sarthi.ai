@@ -86,7 +86,7 @@ export function App({ services }: { services: Services }) {
     const offShortcut = api.onShortcut((shortcut) => {
       if (shortcut === 'suggest') void controller.suggestNow();
     });
-    api.copilot.publish(controller.get());
+    controller.publishToCopilot();
     return () => {
       offAction();
       offShortcut();

@@ -10,6 +10,7 @@
     "build": "node scripts/build.mjs",
     "start": "npm run build && electron .",
     "test": "vitest run",
+    "replay": "vitest run tests/core/meeting/replay.test.ts --silent=false",
     "typecheck": "tsc --noEmit",
     "e2e": "npm run build && node scripts/e2e.mjs",
     "dist:mac": "npm run build && electron-builder --mac"

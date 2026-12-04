@@ -156,6 +156,29 @@ export interface Meeting {
   practice?: string[];
   /** The follow-up email draft, as written or edited by the owner. Never sent by SARTHI. */
   followUp?: { subject: string; body: string };
+  /**
+   * Running notes of the meeting so far, one per stretch of about 15
+   * minutes, written in the background while the meeting runs. They give
+   * live replies a memory of the whole meeting. Optional: older meetings have none.
+   */
+  segments?: MeetingSegment[];
+}
+
+/** Notes for one stretch of a meeting (transcript lines `from` to `to`, end exclusive). */
+export interface MeetingSegment {
+  id: string;
+  from: number;
+  to: number;
+  /** Times of the first and last line in the stretch. */
+  startedAt: number;
+  endedAt: number;
+  /** null until written. */
+  notes: string | null;
+  status: 'pending' | 'done' | 'failed';
+  /** Failed tries so far. */
+  attempts: number;
+  /** Not tried again before this time (after a failure). */
+  retryAt?: number;
 }
 
 export interface CaptionEvent {

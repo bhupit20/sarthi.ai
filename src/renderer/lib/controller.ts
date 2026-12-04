@@ -13,6 +13,7 @@ import { MAX_VOICE_MS, MIN_VOICE_MS, spokenLanguage, type VoiceMode, type VoiceT
 import { Diagnostics, type DiagReport } from '../../core/diagnostics/diagnostics';
 import { fallbackWarning } from '../../core/ai/coverage';
 import { sarthi } from './bridge';
+import { PublishThrottle, copilotView } from './copilotView';
 
 export interface LiveSnapshot {
   session: SessionState | null;
@@ -102,10 +103,18 @@ export class SessionController {
     return () => this.listeners.delete(fn);
   }
 
+  /** The copilot gets a slim copy of each change, at most about ten times a second. */
+  private readonly copilot = new PublishThrottle<LiveSnapshot>((snapshot) => sarthi().copilot.publish(copilotView(snapshot)));
+
   private set(patch: Partial<LiveSnapshot>): void {
     this.snapshot = { ...this.snapshot, ...patch };
     for (const fn of this.listeners) fn(this.snapshot);
-    sarthi().copilot.publish(this.snapshot);
+    this.copilot.push(this.snapshot);
+  }
+
+  /** Send the copilot the current state now, cut down to what it shows (when its window opens). */
+  publishToCopilot(): void {
+    sarthi().copilot.publish(copilotView(this.snapshot));
   }
 
   isLive(): boolean {

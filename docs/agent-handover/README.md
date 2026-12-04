@@ -16,6 +16,15 @@ Written 21 Nov 2026 from a full inspection of the repository at commit
 | [08-roadmap.md](08-roadmap.md) | Planned features with requirements and Alan's decisions |
 | [09-instructions-for-next-agent.md](09-instructions-for-next-agent.md) | Priorities, rules, what must not be changed |
 
+## Update, 4 Dec 2026 (Phase 2, checkpoint 1)
+
+- Phase 1 is committed (`0b17dab`) and pushed to `feature/live-reliability`.
+- Phase 2 checkpoint 1 (replay harness, 5 s save debounce, slim copilot
+  updates, rolling meeting notes in `Meeting.segments`) is in the working
+  tree, **uncommitted** for Allen's review. See `docs/live-reliability.md` §6.
+  Next: turn classification with `SKIP:`, chunked end-of-meeting notes, the
+  per-client Hindi/Hinglish option.
+
 ## Update, 4 Dec 2026 (Phase 1 reliability)
 
 - The project now lives at `/Users/allen/Projects/sarthi.ai` (moved off the

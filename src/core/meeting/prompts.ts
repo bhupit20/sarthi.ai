@@ -140,6 +140,18 @@ export interface SuggestExtras {
   hindi?: boolean;
   /** Code from the client's project that fits the question (formatEvidence). */
   code?: string;
+  /** Running notes of this meeting from before the recent conversation (segments.meetingMemory). */
+  meetingMemory?: string;
+}
+
+/** Notes of the meeting so far, placed before the recent conversation. Empty when there are none. */
+export function memoryBlock(meetingMemory?: string): string {
+  return meetingMemory?.trim()
+    ? `Notes from earlier in this meeting (the conversation below is newer; if they disagree, the conversation wins):
+${meetingMemory.trim()}
+
+`
+    : '';
 }
 
 function currentReplies(s: Suggestions): string {
@@ -161,7 +173,7 @@ export function buildSuggestUser(transcript: TranscriptLine[], lastClientText: s
     extras.hindi && !extras.refine
       ? '\n\nAfter the three replies, add one more line that starts with "HINDI:" and gives the meaning of what the client just said, in simple everyday Hindi written in Devanagari, in one or two short sentences. Keep names, numbers and technical words as they are.'
       : '';
-  return `The conversation so far:
+  return `${memoryBlock(extras.meetingMemory)}The conversation so far:
 ${conversation(transcript, LIMITS.liveTranscriptChars)}${knowledge}${code}${guidance}${refine}${hindi}
 
 Give me the three replies (SHORT, DETAILED, SAFE) to what the client just said:
@@ -190,8 +202,8 @@ export function splitScreenAnswer(text: string): { answer: string; say: string }
   return { answer: text.slice(0, at).trim(), say: clean(say) };
 }
 
-export function buildQuickTypeUser(transcript: TranscriptLine[], lastClientText: string, rough: string): string {
-  return `The conversation so far:
+export function buildQuickTypeUser(transcript: TranscriptLine[], lastClientText: string, rough: string, meetingMemory?: string): string {
+  return `${memoryBlock(meetingMemory)}The conversation so far:
 ${conversation(transcript, LIMITS.liveTranscriptChars)}
 
 The client just said:

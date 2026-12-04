@@ -102,7 +102,7 @@ export function LiveView({ state, actions, status, compact = false, speech, voic
 
   useEffect(() => {
     transcriptEnd.current?.scrollIntoView?.({ block: 'nearest' });
-  }, [state.transcript.length]);
+  }, [state.lineCount]);
 
   const voiceStop = useCallback(() => actions.voiceStop?.(), [actions]);
   const voiceCancel = useCallback(() => actions.voiceCancel?.(), [actions]);

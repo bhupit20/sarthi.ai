@@ -1,0 +1,369 @@
+{
+ "name": "furniture store kickoff (synthetic, anonymised format sample)",
+ "simulated": true,
+ "lines": [
+  {
+   "speaker": "Client",
+   "text": "Hi, can you hear me okay?",
+   "offsetMs": 15000,
+   "label": "smalltalk"
+  },
+  {
+   "speaker": "Me",
+   "text": "Yes, I can hear you fine.",
+   "offsetMs": 22000
+  },
+  {
+   "speaker": "Client",
+   "text": "Good. So the main thing today is the new store for the furniture brand.",
+   "offsetMs": 31000
+  },
+  {
+   "speaker": "Client",
+   "text": "Our budget for the whole project is $8,000, and we cannot go above it.",
+   "offsetMs": 38000,
+   "label": "statement"
+  },
+  {
+   "speaker": "Me",
+   "text": "Understood, I will keep the plan inside that.",
+   "offsetMs": 45000
+  },
+  {
+   "speaker": "Client",
+   "text": "We already have the product photos from the studio.",
+   "offsetMs": 54000
+  },
+  {
+   "speaker": "Client",
+   "text": "Can you migrate the old products from the current site?",
+   "offsetMs": 61000,
+   "label": "question"
+  },
+  {
+   "speaker": "Me",
+   "text": "Yes, we can move them over with a script.",
+   "offsetMs": 68000
+  },
+  {
+   "speaker": "Client",
+   "text": "And the customer accounts?",
+   "offsetMs": 77000,
+   "label": "followup"
+  },
+  {
+   "speaker": "Me",
+   "text": "Those can come too, they will need to reset passwords.",
+   "offsetMs": 84000
+  },
+  {
+   "speaker": "Client",
+   "text": "Amit, please send him the export file after the call.",
+   "offsetMs": 93000,
+   "label": "background"
+  },
+  {
+   "speaker": "Client",
+   "text": "Okay.",
+   "offsetMs": 100000,
+   "label": "smalltalk"
+  },
+  {
+   "speaker": "Client",
+   "text": "We are worried the new theme will be slow on phones.",
+   "offsetMs": 107000,
+   "label": "statement"
+  },
+  {
+   "speaker": "Me",
+   "text": "We will test on older phones before launch.",
+   "offsetMs": 114000
+  },
+  {
+   "speaker": "Client",
+   "text": "We also checked section 1 of the catalogue with the marketing team and they want a few changes there.",
+   "offsetMs": 123000
+  },
+  {
+   "speaker": "Me",
+   "text": "Okay, noted.",
+   "offsetMs": 135000
+  },
+  {
+   "speaker": "Client",
+   "text": "We also checked section 2 of the catalogue with the marketing team and they want a few changes there.",
+   "offsetMs": 144000
+  },
+  {
+   "speaker": "Client",
+   "text": "We also checked section 3 of the catalogue with the marketing team and they want a few changes there.",
+   "offsetMs": 156000
+  },
+  {
+   "speaker": "Client",
+   "text": "We also checked section 4 of the catalogue with the marketing team and they want a few changes there.",
+   "offsetMs": 168000
+  },
+  {
+   "speaker": "Me",
+   "text": "Okay, noted.",
+   "offsetMs": 180000
+  },
+  {
+   "speaker": "Client",
+   "text": "We also checked section 5 of the catalogue with the marketing team and they want a few changes there.",
+   "offsetMs": 189000
+  },
+  {
+   "speaker": "Client",
+   "text": "How long would the changes for section 5 take?",
+   "offsetMs": 201000,
+   "label": "question"
+  },
+  {
+   "speaker": "Me",
+   "text": "About two days for that part.",
+   "offsetMs": 208000
+  },
+  {
+   "speaker": "Client",
+   "text": "We also checked section 6 of the catalogue with the marketing team and they want a few changes there.",
+   "offsetMs": 217000
+  },
+  {
+   "speaker": "Client",
+   "text": "We also checked section 7 of the catalogue with the marketing team and they want a few changes there.",
+   "offsetMs": 229000
+  },
+  {
+   "speaker": "Me",
+   "text": "Okay, noted.",
+   "offsetMs": 241000
+  },
+  {
+   "speaker": "Client",
+   "text": "We also checked section 8 of the catalogue with the marketing team and they want a few changes there.",
+   "offsetMs": 250000
+  },
+  {
+   "speaker": "Client",
+   "text": "We also checked section 9 of the catalogue with the marketing team and they want a few changes there.",
+   "offsetMs": 262000
+  },
+  {
+   "speaker": "Client",
+   "text": "We also checked section 10 of the catalogue with the marketing team and they want a few changes there.",
+   "offsetMs": 274000
+  },
+  {
+   "speaker": "Me",
+   "text": "Okay, noted.",
+   "offsetMs": 286000
+  },
+  {
+   "speaker": "Client",
+   "text": "How long would the changes for section 10 take?",
+   "offsetMs": 295000,
+   "label": "question"
+  },
+  {
+   "speaker": "Me",
+   "text": "About two days for that part.",
+   "offsetMs": 302000
+  },
+  {
+   "speaker": "Client",
+   "text": "We also checked section 11 of the catalogue with the marketing team and they want a few changes there.",
+   "offsetMs": 311000
+  },
+  {
+   "speaker": "Client",
+   "text": "We also checked section 12 of the catalogue with the marketing team and they want a few changes there.",
+   "offsetMs": 323000
+  },
+  {
+   "speaker": "Client",
+   "text": "We also checked section 13 of the catalogue with the marketing team and they want a few changes there.",
+   "offsetMs": 335000
+  },
+  {
+   "speaker": "Me",
+   "text": "Okay, noted.",
+   "offsetMs": 347000
+  },
+  {
+   "speaker": "Client",
+   "text": "We also checked section 14 of the catalogue with the marketing team and they want a few changes there.",
+   "offsetMs": 356000
+  },
+  {
+   "speaker": "Client",
+   "text": "We also checked section 15 of the catalogue with the marketing team and they want a few changes there.",
+   "offsetMs": 368000
+  },
+  {
+   "speaker": "Client",
+   "text": "How long would the changes for section 15 take?",
+   "offsetMs": 380000,
+   "label": "question"
+  },
+  {
+   "speaker": "Me",
+   "text": "About two days for that part.",
+   "offsetMs": 387000
+  },
+  {
+   "speaker": "Client",
+   "text": "We also checked section 16 of the catalogue with the marketing team and they want a few changes there.",
+   "offsetMs": 396000
+  },
+  {
+   "speaker": "Me",
+   "text": "Okay, noted.",
+   "offsetMs": 408000
+  },
+  {
+   "speaker": "Client",
+   "text": "We also checked section 17 of the catalogue with the marketing team and they want a few changes there.",
+   "offsetMs": 417000
+  },
+  {
+   "speaker": "Client",
+   "text": "We also checked section 18 of the catalogue with the marketing team and they want a few changes there.",
+   "offsetMs": 429000
+  },
+  {
+   "speaker": "Client",
+   "text": "We also checked section 19 of the catalogue with the marketing team and they want a few changes there.",
+   "offsetMs": 441000
+  },
+  {
+   "speaker": "Me",
+   "text": "Okay, noted.",
+   "offsetMs": 453000
+  },
+  {
+   "speaker": "Client",
+   "text": "We also checked section 20 of the catalogue with the marketing team and they want a few changes there.",
+   "offsetMs": 462000
+  },
+  {
+   "speaker": "Client",
+   "text": "How long would the changes for section 20 take?",
+   "offsetMs": 474000,
+   "label": "question"
+  },
+  {
+   "speaker": "Me",
+   "text": "About two days for that part.",
+   "offsetMs": 481000
+  },
+  {
+   "speaker": "Client",
+   "text": "We also checked section 21 of the catalogue with the marketing team and they want a few changes there.",
+   "offsetMs": 490000
+  },
+  {
+   "speaker": "Client",
+   "text": "We also checked section 22 of the catalogue with the marketing team and they want a few changes there.",
+   "offsetMs": 502000
+  },
+  {
+   "speaker": "Me",
+   "text": "Okay, noted.",
+   "offsetMs": 514000
+  },
+  {
+   "speaker": "Client",
+   "text": "We also checked section 23 of the catalogue with the marketing team and they want a few changes there.",
+   "offsetMs": 523000
+  },
+  {
+   "speaker": "Client",
+   "text": "We also checked section 24 of the catalogue with the marketing team and they want a few changes there.",
+   "offsetMs": 535000
+  },
+  {
+   "speaker": "Client",
+   "text": "We also checked section 25 of the catalogue with the marketing team and they want a few changes there.",
+   "offsetMs": 547000
+  },
+  {
+   "speaker": "Me",
+   "text": "Okay, noted.",
+   "offsetMs": 559000
+  },
+  {
+   "speaker": "Client",
+   "text": "How long would the changes for section 25 take?",
+   "offsetMs": 568000,
+   "label": "question"
+  },
+  {
+   "speaker": "Me",
+   "text": "About two days for that part.",
+   "offsetMs": 575000
+  },
+  {
+   "speaker": "Client",
+   "text": "We also checked section 26 of the catalogue with the marketing team and they want a few changes there.",
+   "offsetMs": 584000
+  },
+  {
+   "speaker": "Client",
+   "text": "We also checked section 27 of the catalogue with the marketing team and they want a few changes there.",
+   "offsetMs": 596000
+  },
+  {
+   "speaker": "Client",
+   "text": "We also checked section 28 of the catalogue with the marketing team and they want a few changes there.",
+   "offsetMs": 608000
+  },
+  {
+   "speaker": "Me",
+   "text": "Okay, noted.",
+   "offsetMs": 620000
+  },
+  {
+   "speaker": "Client",
+   "text": "We also checked section 29 of the catalogue with the marketing team and they want a few changes there.",
+   "offsetMs": 629000
+  },
+  {
+   "speaker": "Client",
+   "text": "We also checked section 30 of the catalogue with the marketing team and they want a few changes there.",
+   "offsetMs": 641000
+  },
+  {
+   "speaker": "Client",
+   "text": "How long would the changes for section 30 take?",
+   "offsetMs": 653000,
+   "label": "question"
+  },
+  {
+   "speaker": "Me",
+   "text": "About two days for that part.",
+   "offsetMs": 660000
+  },
+  {
+   "speaker": "Client",
+   "text": "Sorry, remind me, what was the total budget we discussed?",
+   "offsetMs": 669000,
+   "label": "recall",
+   "expect": [
+    "$8,000"
+   ]
+  },
+  {
+   "speaker": "Me",
+   "text": "Let me check my notes.",
+   "offsetMs": 676000
+  },
+  {
+   "speaker": "Client",
+   "text": "Thanks, that is all for today.",
+   "offsetMs": 685000,
+   "label": "smalltalk"
+  }
+ ]
+}

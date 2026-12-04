@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ProviderError } from '../../../src/core/ai/providers';
 import type { JobRequest, RunCallbacks } from '../../../src/core/ai/run';
 import { MAX_HISTORY, MAX_PENDING, MIN_READ_MS } from '../../../src/core/meeting/cards';
-import { MeetingSession, type SessionDeps } from '../../../src/core/meeting/session';
+import { MeetingSession, SAVE_EVERY_MS, type SessionDeps } from '../../../src/core/meeting/session';
 import { DEFAULT_SETTINGS } from '../../../src/core/shared/defaults';
 import type { Client, Job, Settings } from '../../../src/core/shared/types';
 import { newId, openDb, type Db } from '../../../src/core/storage/db';
@@ -446,6 +446,8 @@ describe('conversation management', () => {
       await clientSays('And one more thing about the schedule.');
       await tick(700);
       expect(state().lineCount).toBe(3);
+      // Saved within a few seconds (one write for several lines).
+      await tick(SAVE_EVERY_MS);
       expect((await db.listMeetings(client.id))[0]!.transcript).toHaveLength(3);
       expect(live()).toHaveLength(2);
       await answer(live()[1], 'The project owner.');

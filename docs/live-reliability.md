@@ -172,3 +172,42 @@ Still not done (deferred): after a renderer crash the meeting is not resumed
 automatically (the window reloads; resume it from Home, the transcript is in
 IndexedDB); no real 4-hour meeting has been run with these changes; the
 watchdog has only been exercised with a fake worker.
+
+## 6. Phase 2, checkpoint 1 (4 Dec 2026, uncommitted until reviewed)
+
+Plan approved by Allen: local turn rules plus `SKIP:` inside the reply
+request (no separate classifier call); a per-client whisper-small option for
+Hindi/Hinglish client audio, words kept as spoken; synthetic Hindi test clips
+from the macOS Hindi voice. This checkpoint covers steps 0–2 only.
+
+| Step | What changed | Files |
+|---|---|---|
+| 0. Replay harness | Replays a whole meeting through the real `MeetingSession` with fake time and a scripted AI, and measures: needs-answer turns answered, background/small talk answered, Missed, answers replaced within 15 s without the owner acting, live requests per client line, notes requests, the largest live prompt, and whether facts said in the first minutes reach the prompt when asked about hours later. Generated meetings (1, 2, 4 h) are **SIMULATED**; anonymised real transcripts can be dropped into `tests/fixtures/meetings/*.json` in the same shape (one synthetic sample is there). Run `npm run replay` for the numbers. | `tests/support/meetingScript.ts`, `tests/support/replay.ts`, `tests/core/meeting/replay.test.ts`, `tests/fixtures/meetings/`, `package.json` (`replay` script) |
+| 1a. Saves (L3) | The running meeting is written at most every 5 s (`SAVE_EVERY_MS`) instead of on every line, and at once when it ends. A crash loses at most 5 s of lines. | `src/core/meeting/session.ts` |
+| 1b. Copilot updates (L2) | The copilot window gets the answer cards and the last 40 lines (`lineCount` stays the real total), never the saved meeting, at most every 100 ms (a phase change goes out at once). The dashboard still gets everything in-process. | `src/renderer/lib/copilotView.ts`, `controller.ts`, `dashboard/App.tsx`, `ui/LiveView.tsx` (scrolls on `lineCount`) |
+| 2. Meeting memory | Every 15 minutes, or 5,000 characters, whichever is first, a stretch of the meeting is summed up in the background (headings: Topics, Decided, Promises by me, Promises by the client, Numbers and dates, Open questions; numbers verbatim). It waits for an 8 s pause and never runs while an answer is being written unless 2 min overdue; one at a time; 90 s limit; a failure is retried after 1, 2, 4, 8, then every 10 min, and never touches the meeting. Notes are stored on the meeting (`Meeting.segments`, optional), saved with it, back after Resume, and belong to that meeting only. Live replies and Quick type get "Notes from earlier in this meeting" (at most 2,000 characters; older stretches keep only decisions, promises and numbers; if still too long the oldest are shortened, said in the text) for stretches older than the recent 6,000-character conversation. | `src/core/meeting/segments.ts`, `session.ts`, `prompts.ts` (`memoryBlock`, `meetingMemory` extra), `src/core/shared/types.ts` (`MeetingSegment`) |
+
+Replay numbers (SIMULATED, scripted AI; before = 0b17dab, after = this checkpoint):
+
+| Meeting | Answered (needs answer) | Noise answered | Requests / client line | Max live prompt | Facts recalled |
+|---|---|---|---|---|---|
+| 1 h | 110/116 → 110/116 | 26/54 → 26/54 | 0.72 → 0.72 | 6,456 → 6,688 chars | 0/2 → 2/2 |
+| 2 h | 233/234 → 233/234 | 55/109 → 55/109 | 0.72 → 0.72 | 6,607 → 6,929 chars | 0/2 → 2/2 |
+| 4 h | 473/473 → 473/473 | 142/252 → 142/252 | 0.71 → 0.71 | 6,607 → 7,137 chars | 0/2 → 2/2 |
+
+Noise answered (about half of background and small-talk turns get a card) is
+the target of the next checkpoint (turn classification and `SKIP:`). A 4 h
+meeting makes 15 notes requests.
+
+New diagnostics events: `segment.start`, `segment.failed`; timing `segment.total`.
+
+Tests: `tests/core/meeting/segments.test.ts`, `meetingMemory.test.ts`
+(background notes, recall after 40 minutes, resume, failure and retry, waiting
+for an answer in flight, ending mid-request, per-client isolation),
+`replay.test.ts`, `tests/renderer/copilotView.test.ts`, save tests in
+`session.test.ts` and `conversation.test.ts`, prompt tests.
+
+Limits: the notes are only as good as the provider's summary (the transcript
+stays the source of truth and is still sent for the recent minutes); the
+notes requests use the notes provider and its rate limit; no real meeting
+has been run with this yet.

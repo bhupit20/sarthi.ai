@@ -22,6 +22,10 @@ import {
   type Memory, type RefineKind,
 } from './prompts';
 import { latestClientTurn } from './turns';
+import {
+  SEGMENT_MAX_TOKENS, SEGMENT_TIMEOUT_MS, buildSegmentPrompt, cleanSegmentNotes, dueSegment, meetingMemory, retryDue, retryWait,
+} from './segments';
+import type { MeetingSegment } from '../shared/types';
 
 export interface SessionState {
   phase: 'idle' | 'live' | 'ending' | 'ended';
@@ -89,6 +93,16 @@ export interface SessionDeps {
   /** Counts and timings for the diagnostics report (never text). */
   diag?: DiagSink;
 }
+
+/**
+ * The meeting is written to the database at most this often while it runs
+ * (and at once when it ends). Rewriting the whole meeting on every line
+ * made thousands of ever-larger writes over a long call; a crash now loses
+ * at most this much of the transcript.
+ */
+export const SAVE_EVERY_MS = 5000;
+/** How often the session looks for a stretch of the meeting to sum up. */
+export const SEGMENT_CHECK_MS = 30_000;
 
 const MAX_TOKENS = { suggest: 1024, quickType: 1024, summary: 4096, screen: 700, followUp: 1200, voice: 900 };
 
@@ -252,6 +266,12 @@ export class MeetingSession {
   /** How much of the transcript each answer was written for (its length when the request started). */
   private coverage = new Map<string, number>();
   private summaryDone: Promise<void> = Promise.resolve();
+  /** The next save of the running meeting, when one is due. */
+  private saveTimer: ReturnType<typeof setTimeout> | null = null;
+  /** The next look for a stretch to sum up. */
+  private segmentTimer: ReturnType<typeof setTimeout> | null = null;
+  /** The background request writing a stretch's notes (one at a time). */
+  private segmentAbort: AbortController | null = null;
 
   constructor(private readonly deps: SessionDeps) {}
 
@@ -319,6 +339,7 @@ export class MeetingSession {
       style: memory.style ?? 'natural',
       hindi: settings.clientInHindi === true,
     });
+    this.scheduleSegmentCheck();
   }
 
   /**
@@ -378,8 +399,9 @@ export class MeetingSession {
   private onLine(line: TranscriptLine): void {
     if (!this.meeting) return;
     this.meeting = { ...this.meeting, transcript: [...this.meeting.transcript, line] };
-    this.saveDraft();
+    this.scheduleSave();
     this.set({ transcript: this.meeting.transcript, lineCount: this.meeting.transcript.length, meeting: this.meeting });
+    this.checkSegments();
     if (line.own) {
       this.onOwnLine(line);
       return;
@@ -440,8 +462,19 @@ export class MeetingSession {
     this.suggest({ prepared: trigger.prepared, auto: true });
   }
 
+  /** Save the running meeting within SAVE_EVERY_MS (one write for many lines). */
+  private scheduleSave(): void {
+    if (this.saveTimer) return;
+    this.saveTimer = setTimeout(() => {
+      this.saveTimer = null;
+      this.saveDraft();
+    }, SAVE_EVERY_MS);
+  }
+
   /** Writes happen one after another so an older save can never land last. */
   private saveDraft(): void {
+    if (this.saveTimer) clearTimeout(this.saveTimer);
+    this.saveTimer = null;
     const snapshot = this.meeting;
     if (!snapshot) return;
     this.saving = this.saving.then(() => this.deps.db.saveMeeting(snapshot)).catch(() => {});
@@ -594,6 +627,7 @@ export class MeetingSession {
       code: target.code,
       hindi: this.state.hindi,
       refine: o.refine ? { kind: o.refine, current: o.current } : undefined,
+      meetingMemory: this.earlierNotes(),
     });
     let text = '';
     let timed = false;
@@ -1025,6 +1059,7 @@ export class MeetingSession {
             this.state.transcript,
             latestClientTurn(this.state.transcript).text || this.latestClientText,
             note,
+            this.earlierNotes(),
           ),
           maxTokens: MAX_TOKENS.quickType,
           signal: abort.signal,
@@ -1195,6 +1230,108 @@ export class MeetingSession {
   }
 
   /**
+   * Notes of the stretches that reach back before the recent conversation
+   * sent with a reply, bounded in size. Empty in the first stretch of a meeting.
+   */
+  private earlierNotes(): string {
+    const meeting = this.meeting;
+    if (!meeting?.segments?.length) return '';
+    // The first line the recent conversation window still shows.
+    let chars = 0;
+    let windowStart = meeting.transcript.length;
+    while (windowStart > 0) {
+      const line = meeting.transcript[windowStart - 1]!;
+      chars += line.speaker.length + line.text.length + 3;
+      if (chars > LIMITS.liveTranscriptChars) break;
+      windowStart--;
+    }
+    return meetingMemory(meeting.segments.filter((seg) => seg.from < windowStart), meeting.startedAt);
+  }
+
+  private scheduleSegmentCheck(): void {
+    if (this.segmentTimer) clearTimeout(this.segmentTimer);
+    this.segmentTimer = setTimeout(() => {
+      this.segmentTimer = null;
+      if (this.state.phase !== 'live') return;
+      this.checkSegments();
+      this.scheduleSegmentCheck();
+    }, SEGMENT_CHECK_MS);
+  }
+
+  private stopSegments(): void {
+    if (this.segmentTimer) clearTimeout(this.segmentTimer);
+    this.segmentTimer = null;
+    this.segmentAbort?.abort();
+    this.segmentAbort = null;
+  }
+
+  /** Sum up a stretch of the meeting in the background when one is due. Never blocks or ends the meeting. */
+  private checkSegments(): void {
+    const meeting = this.meeting;
+    if (!meeting || this.state.phase !== 'live' || this.segmentAbort) return;
+    const now = this.deps.now();
+    const retry = retryDue(meeting.segments, now);
+    if (retry) {
+      this.writeSegment(retry);
+      return;
+    }
+    const busy = this.state.suggesting || this.runs.size > 0;
+    const due = dueSegment(meeting.transcript, meeting.segments, now, busy);
+    if (!due) return;
+    const lines = meeting.transcript.slice(due.from, due.to);
+    const segment: MeetingSegment = {
+      id: newId(), from: due.from, to: due.to, startedAt: lines[0]!.at, endedAt: lines[lines.length - 1]!.at, notes: null, status: 'pending', attempts: 0,
+    };
+    this.meeting = { ...meeting, segments: [...(meeting.segments ?? []), segment] };
+    this.writeSegment(segment);
+  }
+
+  private patchSegment(id: string, patch: Partial<MeetingSegment>): void {
+    if (!this.meeting) return;
+    this.meeting = { ...this.meeting, segments: (this.meeting.segments ?? []).map((seg) => (seg.id === id ? { ...seg, ...patch } : seg)) };
+    this.scheduleSave();
+    if (this.state.phase === 'live') this.set({ meeting: this.meeting });
+  }
+
+  private writeSegment(segment: MeetingSegment): void {
+    const meeting = this.meeting!;
+    const abort = new AbortController();
+    this.segmentAbort = abort;
+    const timer = setTimeout(() => abort.abort(), SEGMENT_TIMEOUT_MS);
+    const lines = meeting.transcript.slice(segment.from, segment.to);
+    const { system, user } = buildSegmentPrompt(lines, {
+      clientName: this.memory?.client.name,
+      minuteFrom: Math.max(0, Math.round((segment.startedAt - meeting.startedAt) / 60_000)),
+      minuteTo: Math.max(0, Math.round((segment.endedAt - meeting.startedAt) / 60_000)),
+    });
+    const started = this.deps.now();
+    this.deps.diag?.event('segment.start', { lines: lines.length, attempt: segment.attempts + 1 });
+    let text = '';
+    void (async () => {
+      try {
+        const settings = await this.deps.getSettings();
+        await this.deps.run('summary', { system, user, maxTokens: SEGMENT_MAX_TOKENS, signal: abort.signal }, settings, {
+          onDelta: (t) => (text += t),
+          onProvider: () => {},
+        });
+        const notes = cleanSegmentNotes(text);
+        if (!notes) throw new Error('empty notes');
+        this.patchSegment(segment.id, { notes, status: 'done', retryAt: undefined });
+        this.deps.diag?.timing('segment.total', this.deps.now() - started);
+      } catch {
+        // Ended while writing: the stretch stays pending and is not counted as a failure.
+        if (this.state.phase !== 'live' || this.segmentAbort !== abort) return;
+        const attempts = segment.attempts + 1;
+        this.patchSegment(segment.id, { status: 'failed', attempts, retryAt: this.deps.now() + retryWait(attempts) });
+        this.deps.diag?.event('segment.failed', { attempt: attempts });
+      } finally {
+        clearTimeout(timer);
+        if (this.segmentAbort === abort) this.segmentAbort = null;
+      }
+    })();
+  }
+
+  /**
    * Stop the meeting and save the transcript, then write the notes. Resolves
    * when the notes are done (or failed); the transcript is safe before that.
    * Use `endNow` to carry on without waiting for the notes.
@@ -1219,6 +1356,7 @@ export class MeetingSession {
     this.screenAbort?.abort();
     this.voiceAbort?.abort();
 
+    this.stopSegments();
     this.meeting = { ...this.meeting, endedAt: this.deps.now() };
     this.saveDraft();
     await this.saving;
